@@ -44,7 +44,11 @@ def checkParams(fLog, form):
 		if form[sKey].file:
 			continue
 		sValue = form.getfirst(sKey, '')	
-		for sTest in [';', '|','../','..\\', ':\\', '>', '&', '$']:
+		# Backtick and newline run commands as surely as ';' does.  The das2
+		# handlers build their pipelines without command templates, so this is
+		# all that guards them.  Templated sources are also checked after
+		# decoding in command._subForPtrn.
+		for sTest in [';', '|','../','..\\', ':\\', '>', '&', '$', '`', '\n', '\r', '<']:
 			if sValue.find(sTest) != -1:
 				webio.queryError(fLog,
 					"Illegal character(s) in the value for query parmeter: %s"%sKey

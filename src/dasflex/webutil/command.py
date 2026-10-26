@@ -14,6 +14,14 @@ from . import webio
 from . import errors as E
 from . import mime
 
+# Characters with meaning to /bin/sh.  Query values are pasted into shell
+# pipelines as-is, and _subForPtrn is the one place every templated request
+# path (CGI handlers, websocd, cache tasks) passes through after all URL
+# decoding is done.  misc.checkParams runs too early for that: d3data decodes
+# values a second time after it, so a double encoded value walks right past
+# it.  Space and tab are allowed, existing sources use them in values.
+g_sShellMeta = '`$;|&<>(){}[]\\\'"*?~#!\n\r\x00'
+
 # ########################################################################## #
 
 def _sameType(paramVal, trigVal):
@@ -348,7 +356,14 @@ def _subForPtrn(fLog, sTemplate, dParams):
 			sValue = sSubVal
 			sSelector = sSubSel
 		
-	# Should have a value now
+	# Should have a value now.  Don't echo it back in the error, it's hostile.
+	lBad = sorted(set(c for c in sValue if c in g_sShellMeta))
+	if lBad:
+		fLog.write("   REJECT: Shell meta-character(s) %s in value %r of '%s'"%(
+			repr(''.join(lBad)), sValue, sSelector)
+		)
+		raise E.QueryError("Illegal character(s) in the value for query parameter: %s"%sSelector)
+
 	if len(sValue) > 0:
 		return sPresent.replace( '@', '%s'%sValue)
 		
