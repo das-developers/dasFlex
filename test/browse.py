@@ -465,9 +465,9 @@ def prnCatalog(dNode):
 	pout('''
 <blockquote class="code"><pre><code>
    import json
-   import das2
+   import das3
 
-   node = das2.get_node("%s")
+   node = das3.get_node("%s")
 
    # Pretty print node content
    s = json.dumps(node.props, ensure_ascii=False, indent="  ", sort_keys=True)

@@ -14,7 +14,7 @@
 # though N_ARCH is still set for older install methods.
 
 # Make sure this matches with pyproject.toml
-VERSION:=0.6rc2
+VERSION:=0.6rc3
 
 ifeq ($(PY_BIN),)
 PY_BIN=$(shell which python)
@@ -36,8 +36,7 @@ TEST_SRV:=test_srv
 DAS2C_PATH=$(abspath ../das2C/build.$(N_ARCH))
 DAS2C_BINS=das1_ascii das1_bin_avg das2_ascii das2_bin_avg das2_bin_avgsec \
  das2_bin_peakavgsec das2_bin_ratesec das2_cache_rdr das2_from_das1 \
- das2_from_tagged_das1 das2_hapi das2_histo das2_psd das3_cdf das3_csv \
- das3_spice
+ das2_from_tagged_das1 das2_hapi das2_histo das2_psd das3_cdf das3_csv
 
 DAS2C_LIBS=libcdf.so
 
@@ -47,22 +46,27 @@ DAS2C_TEST_LIBS=$(patsubst  %,test_srv/lib/%,$(DAS2C_LIBS))
 # ########################################################################### #
 
 # ########################################################################### #
-# Try to predict the wheel name and our das3py depenency name. This is a fool's
-# game but most standard tools will skip this makefile anyway and jump straight
-# to a python -m build style command. I'd prefer not to do that so than I can 
-# run unittests without consulting pypi.
+# Try to predict our own wheel name.  This is a fool's game but most standard
+# tools will skip this makefile anyway and jump straight to a python -m build
+# style command.
 
-PY_VER_TOK:=$(shell $(PY_BIN) -c "import sys; print('%d%d'%sys.version_info[0:2])")
 PY_MAJ_VER_TOK:=$(shell $(PY_BIN) -c "import sys; print(sys.version_info[0])")
 
 WHEEL_FILE:=dasflex-$(VERSION)-py$(PY_MAJ_VER_TOK)-none-any.whl
 VENV_MOD:=venv
 
-DAS_MOD:=das3py
-DAS_VER:=3.0.8
-
-DAS_WHEEL_FILE:=$(DAS_MOD)-$(DAS_VER)-cp$(PY_VER_TOK)-cp$(PY_VER_TOK)-linux_x86_64.whl
-DAS_WHEEL_PATH=$(abspath ../das3py/dist/$(DAS_WHEEL_FILE))
+# Where test_srv gets das3py.  Left empty, pip resolves the das3py
+# requirement in pyproject.toml from PyPI.  To test against a local das3py
+# build instead, name its wheel, for example:
+#
+#   make test DAS_WHEEL=../das3py/dist/das3py-3.0.8-cp312-cp312-linux_x86_64.whl
+#
+# The wheel is named rather than guessed: a guessed name silently goes
+# stale when das3py's version moves, and a quiet fallback to PyPI would
+# leave doubt about which das3py the tests actually ran against.  Caveat:
+# a named wheel older than the pyproject.toml minimum gets upgraded from
+# PyPI when dasflex itself is installed.
+DAS_WHEEL=
 
 PIP_ARGS=--isolated --no-python-version-warning
 
@@ -156,17 +160,26 @@ build_venv/.complete:
 
 # Make sure top level scripts can at least run well enough to print their help
 # text, then run unittests.  Only auth.py has unittests so far. 
+#
+# check_py.py first stops on an interpreter mismatch with an existing
+# test_srv venv or with DAS_WHEEL; both otherwise show up later as pip
+# errors that don't name the interpreter at fault.
+#
+# Each wheel is installed twice.  pip skips a wheel whose version is
+# already installed, so between version bumps a plain install leaves
+# stale code in test_srv.  The first install pulls in dependencies, the
+# second (--no-deps) forces in the freshly built wheel.  A single
+# --force-reinstall with deps would also reinstall every dependency,
+# replacing a local DAS_WHEEL das3py with the PyPI one.
 test_srv:dist/$(WHEEL_FILE)
-	@if [ ! -f "$(DAS_WHEEL_PATH)" ]; then \
-	   echo "ERROR: $(DAS_WHEEL_FILE) not found in ../das2py/dist/." ;\
-	   echo "Your PY_BIN ($(PY_BIN)) is python $(PY_VER_TOK); the das2py" ;\
-	   echo "wheel next door is built for a different python.  Set PY_BIN" ;\
-	   echo "to the matching interpreter, e.g. PY_BIN=/usr/bin/python3.12" ;\
-	   exit 1 ;\
-	fi
+	$(PY_BIN) test/check_py.py $(TEST_SRV) $(DAS_WHEEL)
 	$(PY_BIN) -m $(VENV_MOD) $(TEST_SRV)
-	./test_srv/bin/python -m pip install $(PIP_ARGS) $(DAS_WHEEL_PATH)
+ifneq ($(DAS_WHEEL),)
+	./test_srv/bin/python -m pip install $(PIP_ARGS) $(abspath $(DAS_WHEEL))
+	./test_srv/bin/python -m pip install $(PIP_ARGS) --force-reinstall --no-deps $(abspath $(DAS_WHEEL))
+endif
 	./test_srv/bin/python -m pip install $(PIP_ARGS) dist/$(WHEEL_FILE)
+	./test_srv/bin/python -m pip install $(PIP_ARGS) --force-reinstall --no-deps dist/$(WHEEL_FILE)
 	@for MOD in $(SCRIPT_MOD) ; do ./test_srv/bin/python -m $$MOD -h ; done
 	./test_srv/bin/python -m unittest dasflex.webutil.auth
 	./test_srv/bin/dasflex_mkroot $(PWD)/test_srv BUILD_HOST
