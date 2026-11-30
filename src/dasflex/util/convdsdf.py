@@ -1533,47 +1533,65 @@ def makeInternal(fLog, dConf, sPath, sLocalId, lFilters = []):
 			lBaseName.append({sF:'timeres', sA:['_','#[%s#@#]'%sResKey,'s']})
 	
 	# Cache Section #####################################
+	# Emits the schema webutil/cache.py solves over (design ledger D4/
+	# D6/D8 in co_notes/design_cache_system.md): blockSets as a list of
+	# {blocks, res} with one member per lookup coordinate, cacheSets as
+	# first-match-wins identity gates.  Coordinate roles are NOT stated
+	# here; the solver reads them from the interface coords (D10).
 	if 'cacheLevel' in dProps:
-		fLog.write("Warning: Caching is not yet supported in dasflex")
-		
+
 		dCache = _getDict(dOut, 'cache')
-		
-		# The coordinate map for this cache is just the conventional items
-		dCache['minCoordParams'] = [sBegKey],
-		dCache['maxCoordParams'] = [sEndKey],
-		
+
+		# The reader options string is the only identity leaf a das2.2
+		# source can carry; coords and format.* are excluded by design.
+		dCache['mnemonics'] = {sOptKey: 'o'}
+
 		dSchemeToSize = {
-			"yearly":"1 year", "monthly":"1 month", "daily":"1 day", 
+			"yearly":"1 year", "monthly":"1 month", "daily":"1 day",
 			"hourly":"1 hour", "perminute":"1 minute", "persecond":"1 s"
 		}
 
-		dSets = _getDict(dCache, 'blockSets')
-		for sLevel in dProps['cacheLevel']:
+		lSets = []
+		lRules = []
+		bCatchall = False
+		for sLevel in sorted(dProps['cacheLevel']):
 			l = [s.strip() for s in dProps['cacheLevel'][sLevel].split('|')]
 			if len(l) < 2:
 				fLog.write("ERROR: Misconfigured cache level in %s"%dProps['cacheLevel'][sLevel])
 				continue
 			sRes = l[0]
-			
+
 			if l[1] not in dSchemeToSize:
 				fLog.write("ERROR: Misconfigured cache block size in %s"%l)
 				continue
-			sBlkSz = dSchemeToSize[l[1]]
-			dBlk = {"blockSize":[sBlkSz]}
 
-			if sRes != 'intrinsic':
-				dBlk['resolution'] = [sRes]
-				dBlk['resolutionParams'] = [sResKey]
-		
-			if len(l) > 2: # Has read.options
-				dBlk['fixedParams'] = {sOptKey:l[2]}
-			
-			try:
-				n = int(sLevel, 10)
-				sLevel = "%d"%n
-			except:
-				pass
-			dSets[sLevel] = dBlk
+			# Old das2.2 levels wrote bare seconds; the new schema wants
+			# an explicit unit everywhere a human might read it
+			if sRes.lower() != 'intrinsic':
+				try:
+					float(sRes)
+					sRes = '%s s'%sRes
+				except ValueError:
+					pass
+
+			dSet = {'blocks': [dSchemeToSize[l[1]]], 'res': [sRes]}
+			if dSet not in lSets:
+				lSets.append(dSet)
+
+			# A das2.2 level restricted to one reader options string is,
+			# in the new schema, an identity gate, not a blockSet member
+			if len(l) > 2 and len(l[2]) > 0:
+				dRule = {'policy':'keep', 'exact':True,
+				         'match':{sOptKey:l[2]}}
+				if dRule not in lRules:
+					lRules.append(dRule)
+			else:
+				bCatchall = True
+
+		dCache['blockSets'] = lSets
+		if bCatchall or (len(lRules) == 0):
+			lRules.append({'policy':'keep'})
+		dCache['cacheSets'] = lRules
 
 	# Authorization
 	sRealm = None
@@ -1665,7 +1683,12 @@ def makeD2t(fLog, dConf, sPath):
 
 	tSingletons = (
 		'description','das2Stream','qstream','validRange','server',
-		'techContact','sciContact', 'securityRealm'
+		'techContact','sciContact', 'securityRealm',
+
+		# Autoplot matches this name exactly; left indexed as
+		# requiresInterval_00 it goes unrecognized and the client sends
+		# resolution= instead of interval=, starving model-type readers
+		'requiresInterval'
 	)
 
 	"""Write a utf-8 string that contains the stream"""

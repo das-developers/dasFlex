@@ -236,6 +236,14 @@ WORK_QUEUE_BROKER = redis
 
 WORK_QUEUE_CONN = localhost:6379:0
 
+# How long finished background task records are kept in the work queue
+# broker so that "what happened to my task?" can still be answered.  A
+# status request for a task past this age reports "unknown or expired".
+# The value is a count and a time unit (seconds, minutes, hours, days or
+# weeks).
+
+WORK_RECORD_TTL = 2 weeks
+
 # If desired, this server can be used to validate streams.  Set the hosts
 # allowed to contact the validation service.
 ENABLE_VALIDATOR    = true
