@@ -312,6 +312,20 @@ def makeFlex(o, dConf, sTitle, lVars, dVarAtt, tValid, lExamples):
 	}
 	dParams.update(formatParams())
 
+	dTimeProps = {
+		"min":{"label":"Minimum", "value":None, "title":"Minimum time value to stream",
+		       "set":{"param":"read.time.min", "required":True}},
+		"max":{"label":"Maximum", "value":None, "title":"Maximum time value to stream",
+		       "set":{"param":"read.time.max", "required":True}},
+		"units":{"value":"UTC"},
+		"res":{"label":"Resolution", "value":None, "units":"s",
+		       "title":"The maximum time bin width for bin-reduced data in seconds",
+		       "set":{"param":"bin.time.max", "required":False}}
+	}
+	if o.bNoReduce:
+		del dParams["bin.time.max"]
+		del dTimeProps["res"]
+
 	dData = {}
 	for v in lVars:
 		dAtt = dVarAtt.get(v['name'], {})
@@ -319,10 +333,12 @@ def makeFlex(o, dConf, sTitle, lVars, dVarAtt, tValid, lExamples):
 			"label": dAtt.get('LABLAXIS', v['name']),
 			"title": v['desc'],
 			"props":{"enabled":{
-				"type":"boolean", "value":False,
+				"type":"boolean", "value":(v['name'] == o.sDefault),
 				"set":{"value":True, "param":"read.data", "flag":v['name']}
 			}}
 		}
+		if o.bComps and v['comps']:
+			dData[v['name']]["props"] = {"output": compChoice(o, v)}
 
 	dAuth = {"required":False}
 	if o.sRealm: dAuth = {"required":True, "methods":["http-basic"]}
@@ -338,16 +354,7 @@ def makeFlex(o, dConf, sTitle, lVars, dVarAtt, tValid, lExamples):
 		"interface":{
 			"coords":{"time":{
 				"label":"Time",
-				"props":{
-					"min":{"label":"Minimum", "value":None, "title":"Minimum time value to stream",
-					       "set":{"param":"read.time.min", "required":True}},
-					"max":{"label":"Maximum", "value":None, "title":"Maximum time value to stream",
-					       "set":{"param":"read.time.max", "required":True}},
-					"units":{"value":"UTC"},
-					"res":{"label":"Resolution", "value":None, "units":"s",
-					       "title":"The maximum time bin width for bin-reduced data in seconds",
-					       "set":{"param":"bin.time.max", "required":False}}
-				},
+				"props":dTimeProps,
 				"validRange":list(tValid)
 			}},
 			"examples":[
@@ -360,6 +367,25 @@ def makeFlex(o, dConf, sTitle, lVars, dVarAtt, tValid, lExamples):
 		}
 	}
 
+def compChoice(o, v):
+	"""A "whole vector or one component" select for a composite variable.
+
+	The readers keep one component per variable, so a pick list of several
+	would silently send only the last.  One flag per variable, with each choice's
+	reader token in pval: the form passes a select's value through once per
+	flag, so per-choice flags would repeat the value.  The default is not in the
+	enum, which the form shows as a placeholder that sends nothing.  Then a
+	request naming nothing gets the template default.
+	"""
+	lChoice = [{"value":"whole vector", "pval":v['name']}]
+	lChoice += [{"value":c, "pval":"%s.%s"%(v['name'], c)} for c in v['comps']]
+	# No label: the form shows the label, else the value, as the placeholder text
+	sOff = "default: whole vector" if v['name'] == o.sDefault else "off"
+	return {
+		"title":"Send the whole vector or one component", "type":"enum", "value":sOff,
+		"set":{"param":"read.data", "flag":v['name'], "enum":lChoice}
+	}
+
 def contacts(o):
 	l = []
 	if o.sTech: l.append({"type":"maintainer", "name":o.sTech})
@@ -368,11 +394,16 @@ def contacts(o):
 
 def makeInternal(o, sShortName):
 	# The pattern has $ fields and commands run under a shell, so it must be
-	# single quoted.  VARs come from a FlagSet whose values were checked
-	# against the variable list, so they go in bare.
+	# single quoted.  VARs go in bare so a comma list stays one argument.
+	# Nothing checks them against the FlagSet (dasFlex issue #12), only
+	# command._subForPtrn's shell meta-character screen guards them.
 	sPat = "'%s'"%o.sPattern
 	sMap = '-p %s '%o.sPropMap if o.sPropMap else ''
 	sPre = (o.sInvoke + ' ') if o.sInvoke else ''
+
+	# The if-absent slot carries the default.  das2 clients and bare flex
+	# requests that name no variables get just that one.
+	sVars = '#[read.data#@#%s]'%(o.sDefault or '')
 
 	dCmds = {
 		"das2_reader": {
@@ -380,7 +411,7 @@ def makeInternal(o, sShortName):
 			"order":1, "output":{"type":"das","version":"2"},
 			"template":[
 				"%sdas2_from_cdf %s%s "%(sPre, sMap, sPat),
-				"#[read.time.min] #[read.time.max] #[read.data#@#]"
+				"#[read.time.min] #[read.time.max] %s"%sVars
 			],
 			"activation":[{"key":"read.time.min"}, {"key":"format.type","value":"das"},
 			              {"key":"format.version","value":"2"}]
@@ -390,7 +421,7 @@ def makeInternal(o, sShortName):
 			"order":1, "output":{"type":"das","version":"3"},
 			"template":[
 				"%sdas3_from_cdf %s"%(sPre, sMap),
-				"-r time,#[read.time.min],#[read.time.max] %s #[read.data#@#]"%sPat
+				"-r time,#[read.time.min],#[read.time.max] %s %s"%(sPat, sVars)
 			],
 			"activation":[{"key":"read.time.min"}, {"key":"format.type","value":"das"},
 			              {"key":"format.version","value":"3"}]
@@ -398,11 +429,22 @@ def makeInternal(o, sShortName):
 	}
 	dCmds.update(formatCmds())
 
+	# Without the reducer Autoplot's resolution is mapped to nothing, so the
+	# request still succeeds and returns full resolution data
+	lBase = [
+		{"function":"echo", "args":[sShortName]},
+		{"function":"isorange", "args":["#[read.time.min]", "#[read.time.max]"]},
+		{"function":"timeres", "args":["_", "#[bin.time.max#@#]", "s"]}
+	]
+	if o.bNoReduce:
+		del dCmds["das2_average"]
+		lBase = lBase[:2]
+
 	d = {
 		"parameters":{
 			"translate":{"das2":{
 				"start_time":"read.time.min", "end_time":"read.time.max",
-				"resolution":"bin.time.max", "params":"read.data",
+				"resolution":(None if o.bNoReduce else "bin.time.max"), "params":"read.data",
 				"start":"read.time.min", "stop":"read.time.max",
 				"server":None, "dataset":None
 			}},
@@ -411,11 +453,7 @@ def makeInternal(o, sShortName):
 				"flex":{"format.type":"das", "format.version":"3"}
 			}
 		},
-		"files":{"baseName":[
-			{"function":"echo", "args":[sShortName]},
-			{"function":"isorange", "args":["#[read.time.min]", "#[read.time.max]"]},
-			{"function":"timeres", "args":["_", "#[bin.time.max#@#]", "s"]}
-		]},
+		"files":{"baseName":lBase},
 		"commands": dCmds
 	}
 	if o.sRealm:
@@ -441,8 +479,23 @@ def makeD2t(o, sTitle, sSummary, lVars, tValid, lExamples):
 	l.append('')
 	for i,v in enumerate(lVars):
 		l.append('    item_%02d="%s|%s"'%(i, v['name'], q(v['desc'])))
+	# Structured sub-values, docs/StructuredParams.md.  An option token is the
+	# select's "no value" entry, so it can't be the variable name itself.  Use
+	# the part after the prefix the names share, e.g. ts2_l2_bac_tscs -> tscs.
+	sPre = os.path.commonprefix([v['name'] for v in lVars]) if len(lVars) > 1 else ''
+	sPre = sPre[:sPre.rfind('_') + 1]
+	if o.bComps:
+		# Matches the readers' comma lists and flex.json's flagSep
+		l.append('    paramSep=","')
 	for i,v in enumerate(lVars):
-		l.append('    param_%02d="%s|Output %s"'%(i, v['name'], v['name']))
+		# das2 clients never see flex.json's enabled flags, so say it here
+		sDef = ' (default)' if v['name'] == o.sDefault else ''
+		if o.bComps and v['comps']:
+			lOpt = [v['name']] + ['%s.%s'%(v['name'], c) for c in v['comps']]
+			l.append('    param_%02d="%s|%s, whole vector or one component%s|@|option: %s"'%(
+				i, v['name'][len(sPre):], q(v['desc']), sDef, ' '.join(lOpt)))
+		else:
+			l.append('    param_%02d="%s|%s%s"'%(i, v['name'], q(v['desc']), sDef))
 	l += ['  />', '</stream>', '']
 	sXml = '\n'.join(l)
 	return '[00]%06d%s'%(len(sXml.encode('utf-8')), sXml)
@@ -463,6 +516,17 @@ def main():
 	psr.add_argument('-L', '--label', dest='sLabel', help='Default: last localId part, upper case')
 	psr.add_argument('-n', '--name', dest='sName', help='Default: Logical_source, upper case')
 	psr.add_argument('-p', '--prop-map', dest='sPropMap', default='COORD_FRAME:frame')
+	psr.add_argument('--vars', dest='sVars', default=None,
+		help='Comma separated variables to offer, default is every one the reader can stream')
+	psr.add_argument('--components', action='store_true', dest='bComps',
+		help='Offer each composite as the whole vector or any one component.  das2 '+\
+		     'clients then get yscan packets for single components.')
+	psr.add_argument('--no-reduce', action='store_true', dest='bNoReduce',
+		help='No das2 bin average reducer and no resolution control.  For waveforms, '+\
+		     'which averaging cancels out.  Offer a separate PSD source for reduced views.')
+	psr.add_argument('--default', dest='sDefault', default=None,
+		help='Variable streamed when a request names none.  Without it the reader '+\
+		     'sends everything, several vectors at once, which Autoplot handles poorly.')
 	psr.add_argument('--sci-contact', dest='sSci', default=None)
 	psr.add_argument('--tech-contact', dest='sTech', default=None)
 	psr.add_argument('--realm', dest='sRealm', default=None,
@@ -501,8 +565,29 @@ def main():
 	if not lVars or not dInfo['timeVar']:
 		perr("Couldn't scrape variables or the time base from das3_from_cdf output")
 		return 5
+
+	# Only limits what the UI offers.  A request naming no variables still gets
+	# the reader's default set, which may include ones left out here.
+	if o.sVars:
+		lWant = o.sVars.split(',')
+		lMissing = [s for s in lWant if s not in [v['name'] for v in lVars]]
+		if lMissing:
+			perr("Not streamable from %s: %s"%(sLast, ', '.join(lMissing)))
+			return 5
+		lVars = [v for v in lVars if v['name'] in lWant]
+
+	if o.sDefault and o.sDefault not in [v['name'] for v in lVars]:
+		perr("Default variable %s is not among those offered"%o.sDefault)
+		return 5
 	for s in dInfo['ignored']: perr("IGNORED: %s"%s)
 	for s in dInfo['notes']:   perr("NOTE: %s"%s)
+
+	# Only advice.  Plain high rate rank 1 waveforms (EFI HF) carry no offset
+	# coordinate and look just like slow vector data (MAG), so --no-reduce stays
+	# the person's call.
+	if dInfo['offsetVar'] and not o.bNoReduce:
+		perr("NOTE: Records are waveforms (offset coordinate %s), the bin average "
+		     "reducer will cancel them out, consider --no-reduce"%dInfo['offsetVar'])
 
 	(dtBeg, dtEnd) = timeExtremes(lFiles[0], sLast, dInfo['timeVar'], dInfo['offsetVar'])
 	tValid = (minute(dtBeg), minute(dtEnd, True))
@@ -519,6 +604,12 @@ def main():
 
 	dGlob = globalAttrs(sLast)
 	dVarAtt = varAttrs(sLast, [v['name'] for v in lVars])
+
+	# -V cuts long descriptions to fit a line ("... for Epoch J..."), the
+	# attribute has the whole text
+	for v in lVars:
+		sCat = ' '.join(dVarAtt.get(v['name'], {}).get('CATDESC', '').split())
+		if sCat: v['desc'] = sCat
 	sShort = dGlob.get('Logical_source', os.path.basename(sLast).split('_20')[0])
 	sTitle = o.sTitle or dGlob.get('Logical_source_description', sShort)
 	sSummary = ' '.join(dGlob.get('TEXT', sTitle).split())
