@@ -39,7 +39,7 @@ def write(s):
 # and we're going to import this reader as a legacy das2
 # data source using it's DSDF file.
 
-interval = float(sys.argv[1], 10) # <-- seconds
+interval = float(sys.argv[1]) # <-- seconds
 beg_time = das3.DasTime(sys.argv[2])
 end_time = das3.DasTime(sys.argv[3])
 

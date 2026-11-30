@@ -29,85 +29,42 @@ DasFlex itself is released under the GPL, but the core server merely acts
 as a command runner and output transport agent.  Data producing program may be
 writen in **any** language, and released under almost **any** license.
 
-## Installation Prequisites
+## Installation
 
-Compilation and installation of a dasFlex server has only been tested in Linux
-environments and depends on the following tools:
+A dasFlex server has only been tested on Linux.  It depends on:
 
-1. das2C >= 3.0
-2. das3py >= 3.0.6
-2. Python >= 3.7
-2. Apache2, any remotely recent version
+1. Python >= 3.9
+2. [das3py](https://github.com/das-developers/das3py) >= 3.0.6, installed
+   from PyPI automatically
+3. [das2C](https://github.com/das-developers/das2C) >= 3.0, for its stream
+   reduction programs
+4. Apache2, any remotely recent version
+5. Redis, for background tasks such as cache building
 
+### From PyPI (planned)
 
-## Automated Installation
+dasFlex is not on PyPI yet.  Once it is, installation will be:
+```bash
+export PREFIX=/var/www/dasflex   # Adjust to taste
+python3 -m venv $PREFIX/venv
+$PREFIX/venv/bin/python -m pip install dasflex
+```
+The das2C programs are not part of any Python package and will still need
+to be built and installed into `$PREFIX`, see
+[docs/ManualBuild.md](docs/ManualBuild.md).
 
-For Conda Packages (uncommon) issue:
+### From Conda (uncommon)
+
 ```bash
 conda install -c dasdevelopers dasflex
 ```
 
-## Installation from Source
-A summary is provided below. Additional instructions can be found in each individual package.
+### From Source
 
-1. Get system software packages.
-
-  **Rocky Linux Compatable**
-  ```bash
-  dnf install git gcc expat-devel fftw-devel openssl-devel python3-devel
-  ```
-  **Debian Linux Compatable**
-  ```bash
-  apt install gcc git libexpat-dev libfftw3-dev libssl-dev python3-dev
-  ```
-
-2. Get all sources in parallel directories
-   ```bash
-   mkdir -p git && cd git
-   git clone https://github.com/das-developers/das2C.git
-   git clone https://github.com/das-developers/das3py.git
-   git clone https://github.com/das-developers/dasFlex.git
-   ```
-
-3. Build and test sources
-   ```bash
-   cd git/das2C
-   make CDF=yes SPICE=yes
-   make CDF=yes SPICE=yes test
-   cd ../
-	
-	export PY_BIN=/some/system/python   # Used to make virtual env.
-    
-   cd ../das3py
-   make DAS2C=${PWD}/../das2C          
-   make DAS2C=${PWD}/../das2C test
-   make DAS2C=${PWD}/../das2C examples # (optional, long test)
-   cd ../
-
-   cd ../dasFlex
-   make  # Automatically finds das3py in adjacent ../das3py
-   make test
-   ```
-
-4. Install into self contained area
-   ```bash
-   export PREFIX=/var/www/dasflex  # Adjust to taste
-   sudo mkdir -p $PREFIX
-
-   cd git
-   cd das2C
-   make PREFIX=$PREFIX CDF=yes SPICE=yes install
-   cd ../
-
-   cd ../das3py
-   python3 -m venv $PREFIX/venv
-   $PREFIX/venv/bin/python -m pip install ./dist/*.whl
-   cd ../
-
-   cd ../dasFlex
-   $PREFIX/venv/bin/python -m pip install ./dist/*.whl
-   cd ../
-   ```
+[docs/ManualBuild.md](docs/ManualBuild.md) builds das2C, dasFlex and,
+optionally, a development version of das3py from source in sibling
+directories, runs the test suite, and installs into a self-contained area
+under `$PREFIX`.
 
 ## Server Root Setup
 

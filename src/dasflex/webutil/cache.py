@@ -56,7 +56,7 @@ import re
 
 from os.path import join as pjoin
 
-from das2.dastime import DasTime
+from das3.dastime import DasTime
 
 import das3
 
@@ -978,7 +978,7 @@ def snapTime(dt, sField, n):
 	the nearest multiple of N (counted from the field's base, since month
 	and day-of-month start at 1) and every finer field drops to its base.
 
-	:param dt: a das2.DasTime.
+	:param dt: a das3.DasTime.
 	:param sField: canonical field name ('year'...'second').
 	:param n: block size count, a positive integer.
 	:returns: a new DasTime on the block boundary.
