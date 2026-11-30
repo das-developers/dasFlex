@@ -12,7 +12,7 @@ readers, which stream data at full resolution to standard out, and remote client
 programs such as [SDDAS](http://www.sddas.org/), [SPEDAS](https://github.com/spedas),
 and [Autoplot](https://autoplot.org), or custom programs written in Java
 ([das2java](https://github.com/das-developers/das2java)), 
-Python ([das2py](https://github.com/das-developers/das2py)), IDL
+Python ([das3py](https://github.com/das-developers/das3py)), IDL
 ([das2pro](https://github.com/das-developers/das2pro), 
 [das2dlm](https://github.com/das-developers/das2dlm) ), or C
 ([das2C](https://github.com/das-developers/das2C) ).  Since dasFlex is a multi-MIME
@@ -35,7 +35,7 @@ Compilation and installation of a dasFlex server has only been tested in Linux
 environments and depends on the following tools:
 
 1. das2C >= 3.0
-2. das2py >= 3.0
+2. das3py >= 3.0.6
 2. Python >= 3.7
 2. Apache2, any remotely recent version
 
@@ -65,7 +65,7 @@ A summary is provided below. Additional instructions can be found in each indivi
    ```bash
    mkdir -p git && cd git
    git clone https://github.com/das-developers/das2C.git
-   git clone https://github.com/das-developers/das2py.git
+   git clone https://github.com/das-developers/das3py.git
    git clone https://github.com/das-developers/dasFlex.git
    ```
 
@@ -78,14 +78,14 @@ A summary is provided below. Additional instructions can be found in each indivi
 	
 	export PY_BIN=/some/system/python   # Used to make virtual env.
     
-   cd ../das2py
+   cd ../das3py
    make DAS2C=${PWD}/../das2C          
    make DAS2C=${PWD}/../das2C test
    make DAS2C=${PWD}/../das2C examples # (optional, long test)
    cd ../
 
    cd ../dasFlex
-   make  # Automatically finds das2py in adjacent ../das2py
+   make  # Automatically finds das3py in adjacent ../das3py
    make test
    ```
 
@@ -99,7 +99,7 @@ A summary is provided below. Additional instructions can be found in each indivi
    make PREFIX=$PREFIX CDF=yes SPICE=yes install
    cd ../
 
-   cd ../das2py
+   cd ../das3py
    python3 -m venv $PREFIX/venv
    $PREFIX/venv/bin/python -m pip install ./dist/*.whl
    cd ../

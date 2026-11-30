@@ -8,7 +8,7 @@ import os
 import re
 from copy import deepcopy
 
-import das2
+import das3
 
 from . import webio
 from . import errors as E
@@ -468,7 +468,7 @@ def _isorange(fLog, lArgs):
 	if len(lArgs) == 0:
 		return ""
 
-	dtBeg = das2.DasTime(lArgs[0])
+	dtBeg = das3.DasTime(lArgs[0])
 
 	lName = []
 	if (len(lArgs) == 1) or (lArgs[1] == 'forever'):
@@ -476,7 +476,7 @@ def _isorange(fLog, lArgs):
 	else:
 		# If we get two arguments
 		lName.append(_fileDasTime(dtBeg))
-		dtEnd = das2.DasTime(lArgs[1])
+		dtEnd = das3.DasTime(lArgs[1])
 		if (dtEnd - dtBeg) != 86400.0:  # Just a daily coverage file
 			lName.append('_')
 			lName.append(_fileDasTime(dtEnd))

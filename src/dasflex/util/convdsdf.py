@@ -13,7 +13,7 @@ from . import formats
 
 g_tKeyConvention = formats.g_tKeyConvention
 
-import das2
+import das3
 
 #########################################################################
 
@@ -415,8 +415,8 @@ def _mergeSrcCoordInfo(dOut, dProps, fLog):
 	#	# Default to 1/2000th of the range, here's where we need the
 	#	# das2 module.
 	#	if dTime['props']['min'][sV] and dTime['props']['max'][sV]:
-	#		dtBeg = das2.DasTime(dTime['props']['min'][sV])
-	#		dtEnd = das2.DasTime(dTime['props']['max'][sV])
+	#		dtBeg = das3.DasTime(dTime['props']['min'][sV])
+	#		dtEnd = das3.DasTime(dTime['props']['max'][sV])
 	#		dTime['props']['res'][sV] = (dtEnd - dtBeg) / 2000.0
 				
 	# Set up the alteration rules
@@ -619,7 +619,7 @@ class DsdfParam(object):
 						self.sType = 'real'
 					except ValueError:
 						try:
-							b,e = das2.DasTime(self.lConsItems[0]), das2.DasTime(self.lConsItems[0])
+							b,e = das3.DasTime(self.lConsItems[0]), das3.DasTime(self.lConsItems[0])
 							self.sType = 'isotime'
 						except ValueError:
 							self.sType = 'string'
@@ -917,8 +917,8 @@ def _mergeExamples(dOut, dProps, sBaseUrl, fLog):
 			dQuery['coords/time/props/inter'] = dProps['exampleInterval'][sNum]
 		else:
 			# Default to 1/2000th of the range, here's where we need the das2 module.
-			dtBeg = das2.DasTime(sBeg)
-			dtEnd = das2.DasTime(sEnd)
+			dtBeg = das3.DasTime(sBeg)
+			dtEnd = das3.DasTime(sEnd)
 			dQuery["coords/time/props/res"] = (dtEnd - dtBeg) / 2000.0
 
 		if len(lTmp) > 1:

@@ -14,7 +14,8 @@ cgitb.enable(format='text')
 import xml.parsers.expat
 from lxml import etree
 
-import das2
+import das3
+from das3.reader import getSchemaName, loadSchema
 
 # ########################################################################## #
 
@@ -200,6 +201,7 @@ def validateFile(U, dConf, fLog, form):
 	sSchemaDir = '/space/html/das2/verify'
 	sExpect = None
 	sSchema = None
+	sStreamVer = None
 	bPrnHdr = False
 	
 	# Same parsing state info to help with exception output
@@ -208,12 +210,12 @@ def validateFile(U, dConf, fLog, form):
 	dDataPktCount = {}
 	
 	try:
-		reader = das2.PacketReader(fIn, bStrict)
+		reader = das3.PacketReader(fIn)
 		
-		sStreamContent, sStreamVer, bVarTags = reader.streamType()
+		sStreamContent, sStreamVer, sTagStyle, bUsingNs = reader.streamType()
 		
-		if sStreamContent != 'das2':
-			pout("This is a %s stream, expected a das2 stream"%sStreamContent)
+		if sStreamContent != 'das-basic-stream':
+			pout("This is a %s, expected a das stream"%sStreamContent)
 			return (5, None)
 		
 		if sExpect and (sExpect != sStreamVer):
@@ -222,13 +224,14 @@ def validateFile(U, dConf, fLog, form):
 			))
 			return (5, None)
 		
-		(schema, loc) = das2.loadStreamSchema(sStreamVer, bStrict)
+		sSchema = getSchemaName(sStreamContent, sStreamVer, bUsingNs)
+		(schema, loc) = loadSchema(sStreamContent, sStreamVer, bUsingNs)
 		pout("Loaded XSD: %s"%bname(loc))
 		
 		for pkt in reader:
 			curPkt = pkt
 			
-			if isinstance(pkt, das2.DataPkt):
+			if isinstance(pkt, das3.DataPkt):
 				dDataPktCount[pkt.id] += 1
 				continue
 		
@@ -241,11 +244,12 @@ def validateFile(U, dConf, fLog, form):
 			
 			schema.assertValid(docTree)
 			
-			if isinstance(pkt, das2.DataHdrPkt):
+			if isinstance(pkt, das3.DataHdrPkt):
 				dDataPktCount[pkt.id] = 0
-				pout("|%s| ID %s %s header [OKAY] (data size %d bytes)"%(
-					pkt.tag, pkt.id, sCurType, pkt.baseDataLen()
-				))
+				# das v3 packets may be variable length
+				nLen = pkt.dataLen()
+				sLen = "variable packet size" if nLen is None else "data size %d bytes"%nLen
+				pout("|%s| ID %s %s header [OKAY] (%s)"%(pkt.tag, pkt.id, sCurType, sLen))
 			else:
 				pout("|%s| ID %s %s header [OKAY]"%(pkt.tag, pkt.id, sCurType))
 				
@@ -253,19 +257,18 @@ def validateFile(U, dConf, fLog, form):
 			sCurType = None
 	
 	except(
-		ValueError, etree.XMLSyntaxError, etree.DocumentInvalid, 
-		xml.parsers.expat.ExpatError
+		ValueError, das3.HeaderError, das3.DataError, etree.XMLSyntaxError,
+		etree.DocumentInvalid, xml.parsers.expat.ExpatError
 	) as e:
 		pout("<li>")
 		if curPkt:
 			if sCurType:
 				pout(
-					"<li>Packet type <b>%s</b>, %s ID %s"
 					"|%s| ID %s %s header <span id=error>ERROR</span> (context follows)"%(
-						curPkt.tag, sCurType, curPkt.id)
+						curPkt.tag, curPkt.id, sCurType)
 				)
 			else:
-				pout("|%s| ID %s data [ERROR]"%(pkt.tag, pkt.id))
+				pout("|%s| ID %s data [ERROR]"%(curPkt.tag, curPkt.id))
 			
 		# Try to get last line with an error
 		nLine = -1
@@ -276,7 +279,7 @@ def validateFile(U, dConf, fLog, form):
 			nLine = e.lineno
 		
 		# Print context if we can get it
-		if curPkt and (curPkt.tag not in ('Dx','Qd')):
+		if curPkt and (curPkt.tag not in ('Pd','Dx','Qd')):
 			try:
 				prnErrorContext(curPkt, nLine)
 			except:
@@ -296,10 +299,10 @@ def validateFile(U, dConf, fLog, form):
 		
 		#pout(type(e), "\n   dir:", dir(e.error_log[-1]), '\n   msg:', e.error_log[-1].message)
 		#pout("Error in %s:\n%s"%(sFile, str(e)))
-		return (5, sStreamVer)
+		return (5, sSchema)
 
 	for nId in dDataPktCount:
-		pout("<li>|Dx| ID %d %d data packets [OKAY]</li>"%(nId, dDataPktCount[nId]))
+		pout("<li>|Pd| ID %d %d data packets [OKAY]</li>"%(nId, dDataPktCount[nId]))
 	
 	pout("</ul>")
 
@@ -310,7 +313,7 @@ def validateFile(U, dConf, fLog, form):
 		pout('Stream validates as a %s version %s stream\n'%(
 			sStreamContent, sStreamVer))
 
-	return (0, sStreamVer)
+	return (0, sSchema)
 
 # ########################################################################### #
 
@@ -344,11 +347,10 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	pout("<h2>Validation Report for %s</h2>\n\n"%formItem.filename)
 	pout("<pre>")
 
-	(nRet, sStreamVer) = validateFile(U, dConf, fLog, form)
+	(nRet, sSchema) = validateFile(U, dConf, fLog, form)
 
 	pout("</pre>")
 
-	sSchema = das2.getSchemaName(sStreamVer)
 	if nRet == 0:
 		pout('''
 		<p>Validation successful!</p>
@@ -361,7 +363,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	else:
 		pout('<p class="error">Validation Errors were detected</p>')
 		pout('<ul>')
-		if sStreamVer:
+		if sSchema:
 			pout('<li>Validation failed against schema <b>%s</b>.</li>'%sSchema)
 		else:
 			pout('<li>Could not determine the stream type.</li>')

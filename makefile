@@ -47,7 +47,7 @@ DAS2C_TEST_LIBS=$(patsubst  %,test_srv/lib/%,$(DAS2C_LIBS))
 # ########################################################################### #
 
 # ########################################################################### #
-# Try to predict the wheel name and our das2py depenency name. This is a fool's
+# Try to predict the wheel name and our das3py depenency name. This is a fool's
 # game but most standard tools will skip this makefile anyway and jump straight
 # to a python -m build style command. I'd prefer not to do that so than I can 
 # run unittests without consulting pypi.
@@ -58,11 +58,11 @@ PY_MAJ_VER_TOK:=$(shell $(PY_BIN) -c "import sys; print(sys.version_info[0])")
 WHEEL_FILE:=dasflex-$(VERSION)-py$(PY_MAJ_VER_TOK)-none-any.whl
 VENV_MOD:=venv
 
-DAS_MOD:=das2py
-DAS_VER:=3.0rc7
+DAS_MOD:=das3py
+DAS_VER:=3.0.8
 
 DAS_WHEEL_FILE:=$(DAS_MOD)-$(DAS_VER)-cp$(PY_VER_TOK)-cp$(PY_VER_TOK)-linux_x86_64.whl
-DAS_WHEEL_PATH=$(abspath ../das2py/dist/$(DAS_WHEEL_FILE))
+DAS_WHEEL_PATH=$(abspath ../das3py/dist/$(DAS_WHEEL_FILE))
 
 PIP_ARGS=--isolated --no-python-version-warning
 
@@ -203,7 +203,7 @@ test_csv:
 test_cdf:
 	./test/cgi_main.sh /source/examples/waveform/flex format.type=cdf read.time.min=1979-03-01T12:26:11 read.time.max=1979-03-01T12:29:24 > test_data/waveform.cdf
 	./test_srv/bin/python test/cut_http_hdrs.py test_data/waveform.cdf
-	./test_srv/bin/das_cdf_info test_data/waveform.cdf
+	./test_srv/bin/das_cdfinfo test_data/waveform.cdf
 
 test_data: $(DAS2C_TEST_LIBS) $(DAS2C_TEST_PROGS) test_random test_model test_avg test_csv test_cdf
 

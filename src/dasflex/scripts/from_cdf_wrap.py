@@ -113,7 +113,7 @@ def parseNoOp(sOut):
 # can land on no data at all.
 
 def timeExtremes(sFirst, sLast, sTimeVar, sOffVar):
-	from das2 import pycdf   # bundled with das2py 3
+	from das3 import pycdf   # bundled with das3py
 
 	def _ends(sPath):
 		with pycdf.CDF(sPath) as cdf:
@@ -128,12 +128,12 @@ def timeExtremes(sFirst, sLast, sTimeVar, sOffVar):
 	return (_ends(sFirst)[0], _ends(sLast)[1])
 
 def globalAttrs(sPath):
-	from das2 import pycdf
+	from das3 import pycdf
 	with pycdf.CDF(sPath) as cdf:
 		return {k:str(cdf.attrs[k][0]) for k in cdf.attrs.keys() if len(cdf.attrs[k]) > 0}
 
 def varAttrs(sPath, lNames):
-	from das2 import pycdf
+	from das3 import pycdf
 	d = {}
 	with pycdf.CDF(sPath) as cdf:
 		for s in lNames:

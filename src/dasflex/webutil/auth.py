@@ -7,7 +7,7 @@ import os.path
 
 import unittest
 
-import das2
+import das3
 
 from . import command
 
@@ -357,7 +357,7 @@ def authByAddress(fLog, sAddr, ranges):
 def _ageToTime(fLog, sAge):
 	sAge = sAge.strip()
 	
-	dtLockPt = das2.DasTime.now()
+	dtLockPt = das3.DasTime.now()
 	bAdjusted = False
 	
 	try:
@@ -420,21 +420,21 @@ def _getTime(fLog, sTime, sUnits):
 	
 	elif sUnits == '': # No units, just see if it's parseable as a time string 
 		try:
-			dt = das2.DasTime(sTime)
+			dt = das3.DasTime(sTime)
 			return (dt, False)
 		except:
 			return (None, False)  # Not a time string, but not an error
 
 	elif sUnits.lower() == 'utc':  # Should be a time string
 		try:
-			dt = das2.DasTime(sTime)
+			dt = das3.DasTime(sTime)
 			return (dt, False)
 		except ValueError:
 			return (None, True)
 
-	elif das2.convertible(sUnits, 'us2000'):  # An epoch time
+	elif das3.convertible(sUnits, 'us2000'):  # An epoch time
 		try:
-			dt = das2.DasTime(float(sTime), sUnits)
+			dt = das3.DasTime(float(sTime), sUnits)
 			return (dt, False)
 		except ValueError:
 			return (None, True)
@@ -447,7 +447,7 @@ def _parseValue(fLog, sValue):
 	"""
 	Parse a value allowing for special strings such as "age 6m"
 
-	Returns: A das2.Quantity (.value, .units), the value may be a DasTime.
+	Returns: A das3.Quantity (.value, .units), the value may be a DasTime.
 	  or None if the value was not parsable
 	"""
 
@@ -467,17 +467,17 @@ def _parseValue(fLog, sValue):
 
 	(dt, bParseErr) = _getTime(fLog, sNumber, sUnits)
 	if dt != None:
-		return das2.Quantity(dt, "utc")
+		return das3.Quantity(dt, "utc")
 	elif bParseErr:
 		return None
 	else:
-		return das2.Quantity(float(sNumber), sUnits)
+		return das3.Quantity(float(sNumber), sUnits)
 
 
 def _compare(fLog, userval, sCmp, testval):
 
 	if userval.unit != testval.unit:
-		testval.value = das2.convert(testval.value, testval.unit, userval.unit)
+		testval.value = das3.convert(testval.value, testval.unit, userval.unit)
 
 	sCmp = sCmp.lower()
 	if sCmp == "le":

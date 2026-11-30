@@ -20,7 +20,7 @@ from urllib.parse import quote_plus
 from urllib.parse import unquote_plus
 from urllib.parse import urlencode
 	
-import das2
+import das3
 
 from . import webio
 from . import errors
@@ -576,8 +576,8 @@ class Dsdf(object):
 
 			elif ('time.int' not in dParams) and ('interval' not in dParams):
 				fLog.write("%s\n"%dParams.keys())
-				rSec = das2.DasTime(lRng[1].encode('ascii')) - \
-			   	    das2.DasTime(lRng[0].encode('ascii'))
+				rSec = das3.DasTime(lRng[1].encode('ascii')) - \
+			   	    das3.DasTime(lRng[0].encode('ascii'))
 				dParams['resolution'] = (rSec / 2000)
 
 			self.lExamples.append(dExample)
@@ -614,10 +614,10 @@ class Dsdf(object):
 		if 'validRange' not in self.d:
 			return (sBeg, sEnd)
 
-		dtBeg = das2.DasTime(sBeg)
-		dtEnd = das2.DasTime(sEnd)
+		dtBeg = das3.DasTime(sBeg)
+		dtEnd = das3.DasTime(sEnd)
 
-		lVal = [das2.DasTime(s) for s in self.getValidTimeRange(fLog) ]
+		lVal = [das3.DasTime(s) for s in self.getValidTimeRange(fLog) ]
 
 		# You can move the start later, but you can't move it earlier
 		sRetBeg = sBeg

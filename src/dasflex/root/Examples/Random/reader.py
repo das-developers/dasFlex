@@ -25,7 +25,7 @@
 
 import sys
 
-import das2
+import das3
 
 import datetime
 import random
@@ -63,8 +63,8 @@ def flush():
 
 arg = sys.argv
 
-start_time = das2.DasTime(arg[1])
-end_time = das2.DasTime(arg[2])
+start_time = das3.DasTime(arg[1])
+end_time = das3.DasTime(arg[2])
 
 ndata = 200
 delta_t = (end_time - start_time) / 200.

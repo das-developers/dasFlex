@@ -27,7 +27,7 @@ import sys
 import random
 import math as M
 
-import das2 as D
+import das3 as D
 
 ##############################################################################
 def getLogVec(nX, iX, nY, rZmin, rZmax):

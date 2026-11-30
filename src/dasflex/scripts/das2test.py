@@ -25,7 +25,7 @@ from os.path import join as pjoin
 from os.path import basename as bname
 from os.path import dirname as dname
 
-das2 = None  # Namespace anchor for das2 module, loaded after sys.path is set
+das3 = None  # Namespace anchor for das3 module, loaded after sys.path is set
              # via the config file
 
 ##############################################################################
@@ -297,7 +297,7 @@ def makePlot(log, sServer, sSource, sRange, sInterval, sParams, sAutoplot):
 		       sServer, sSource, lRange[0], lRange[2], sInterval)
 		sMsg += ", interval: %s"%sInterval
 	else:
-		fRes = (das2.DasTime(lRange[2])  - das2.DasTime(lRange[0])) / 1000
+		fRes = (das3.DasTime(lRange[2])  - das3.DasTime(lRange[0])) / 1000
 		sMsg += ", resolution: %f s"%fRes
 		sUri = 'vap+das2server:%s?dataset=%s&start_time=%s&end_time=%s&resolution=%f'%(
 		       sServer, sSource, lRange[0], lRange[2], fRes)
@@ -376,7 +376,7 @@ def readData(log, sServer, sSource, sRange, sInterval, sParams):
 		       sServer, sSource, lRange[0], lRange[2], sInterval)
 		sMsg += ", interval: %s"%sInterval
 	else:
-		fRes = (das2.DasTime(lRange[2])  - das2.DasTime(lRange[0])) / 1000
+		fRes = (das3.DasTime(lRange[2])  - das3.DasTime(lRange[0])) / 1000
 		sMsg += ", resolution: %f s"%fRes
 		sUrl = '%s?server=dataset&dataset=%s&start_time=%s&end_time=%s&resolution=%f'%(
 		       sServer, sSource, lRange[0], lRange[2], fRes)
@@ -389,7 +389,7 @@ def readData(log, sServer, sSource, sRange, sInterval, sParams):
 
 	try:
 		log.info('Reading: %s'%sUrl)
-		dHdr, lDs = das2.read_http(sUrl, 6.0, "dasFlex-selftest")
+		dHdr, lDs = das3.read_http(sUrl, 6.0, "dasFlex-selftest")
 	except Exception as e:
 		return (103, str(e))
 	
@@ -639,7 +639,7 @@ def workDir(dConf, sDas2Srv):
 ##############################################################################
 def main():
 	
-	global das2 # To be replaced with the loaded module
+	global das3 # To be replaced with the loaded module
 
 	psr = argparse.ArgumentParser(
 		usage="dasflex_das2test [options] [-U URL|-C FILE]",
@@ -784,9 +784,9 @@ legacy das2 reponses.
 			return 18
 		
 	try:
-		das2 = __import__('das2', globals(), locals(), [], 0)
+		das3 = __import__('das3', globals(), locals(), [], 0)
 	except ImportError as e:
-		perr("Error importing module 'das2'\r\n: %s\n"%(str(e)))
+		perr("Error importing module 'das3'\r\n: %s\n"%(str(e)))
 		return 19
 
 	

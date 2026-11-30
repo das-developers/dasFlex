@@ -58,7 +58,7 @@ from os.path import basename as bname
 from os.path import dirname as dname
 from os.path import join as pjoin
 
-import das2
+import das3
 
 ##############################################################################
 # boiler plate to deal with python2/3 and unicode/bytes
@@ -325,9 +325,9 @@ class VgrFileReader(object):
 			
 		if self.fIn.tell() == 1024:
 			if sys.version_info[0] > 2:
-				self.dtFrame = das2.DasTime(bytes[274:297].decode('utf-8'))
+				self.dtFrame = das3.DasTime(bytes[274:297].decode('utf-8'))
 			else:
-				self.dtFrame = das2.DasTime(bytes[274:297])
+				self.dtFrame = das3.DasTime(bytes[274:297])
 			bytes = self.fIn.read(1024)
 		
 		if len(bytes) < 600:
@@ -355,7 +355,7 @@ def getVgrFileBegTime(sPath):
 		#Doesn't look like a voyager file, skip it
 		return None
 	
-	return das2.DasTime(nYr, nMn, nDom, nHr, nMin, fSec)
+	return das3.DasTime(nYr, nMn, nDom, nHr, nMin, fSec)
 
 ###############################################################################
 def main(argv):
@@ -388,11 +388,11 @@ maximum time value.
 		return queryErr(log, "Query error, Start and or Stop time is missing")
 		
 	try:
-		dtBeg = das2.DasTime(lArgs[1])
+		dtBeg = das3.DasTime(lArgs[1])
 	except:
 		return queryErr(log, "Couldn't parse time value '%s'"%lArgs[1])
 	try:
-		dtEnd = das2.DasTime(lArgs[2])
+		dtEnd = das3.DasTime(lArgs[2])
 	except:
 		return queryErr(log, "Couldn't parse time value '%s'"%lArgs[2])
 	

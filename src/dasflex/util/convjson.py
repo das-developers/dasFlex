@@ -10,7 +10,7 @@ from os.path import dirname as dname
 import json
 from copy import deepcopy
 
-import das2
+import das3
 
 from . import formats
 

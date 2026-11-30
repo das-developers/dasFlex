@@ -223,12 +223,12 @@ class CacheJob(JobTemplate):
 			raise ValueError("in 'dataset' argument '%s'"%lArgs[0])
 		
 		try:
-			dt = das2.dastime.DasTime(lArgs[1].strip())
+			dt = das3.dastime.DasTime(lArgs[1].strip())
 		except ValueError as e:
 			raise ValueError("in 'begin' argument, %s\n"%str(e))
 		
 		try:
-			dt = das2.dastime.DasTime(lArgs[2].strip())
+			dt = das3.dastime.DasTime(lArgs[2].strip())
 		except ValueError as e:
 			perr("in 'end' argument, %s\n"%str(e))
 			
@@ -532,7 +532,7 @@ SEE ALSO:
 
 ##############################################################################
 def main(argv):
-	global das2
+	global das3
 	
 	sUsage="das2_srv_todo [options] [help] [TASK ARG1 ARG2 ARG3 ...]"
 	
@@ -595,11 +595,11 @@ def main(argv):
 	if not setModulePath(dConf):
 		return 18
 		
-	# Load the das2 module
+	# Load the das3 module
 	try:
-		das2 = __import__('das2', globals(), locals(), [], 0)
+		das3 = __import__('das3', globals(), locals(), [], 0)
 	except ImportError as e:
-		perr("Error importing module 'das2'\r\n: %s\n"%(str(e)))
+		perr("Error importing module 'das3'\r\n: %s\n"%(str(e)))
 		return 19
 	
 	# Load the dasflex.webutil module

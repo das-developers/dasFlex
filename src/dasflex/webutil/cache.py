@@ -12,7 +12,7 @@ from os.path import join as pjoin
 if not sys.platform.lower().startswith('win'):
 	import pwd
 
-import das2
+import das3
 
 from . import task as T
 from . import misc as M
@@ -145,8 +145,8 @@ def snapToTimeBlks(fLog, dsdf, sBeg, sEnd, nLevel, bCoverage=False):
 	sBeg = sBeg
 	sEnd = sEnd
 			
-	dtB = das2.DasTime(sBeg)
-	dtE = das2.DasTime(sEnd)
+	dtB = das3.DasTime(sBeg)
+	dtE = das3.DasTime(sEnd)
 
 	if sPeriod == 'persecond':
 		fFrac = dtE.sec() - int(dtE.sec())
@@ -154,10 +154,10 @@ def snapToTimeBlks(fLog, dsdf, sBeg, sEnd, nLevel, bCoverage=False):
 			dtE.adjust(0, 0, 0, 0, 0, 1)
 
 		return (
-			das2.DasTime(dtB.year(), dtB.month(), dtB.dom(), dtB.hour(),
+			das3.DasTime(dtB.year(), dtB.month(), dtB.dom(), dtB.hour(),
 			             dtB.minute(), dtB.sec()),
 			(0, 0, 0, 0, 0, 1),
-			das2.DasTime(dtE.year(), dtE.month(), dtE.dom(), dtE.hour(),
+			das3.DasTime(dtE.year(), dtE.month(), dtE.dom(), dtE.hour(),
 			            dtE.minute(), dtE.sec())
 		)
 	
@@ -166,9 +166,9 @@ def snapToTimeBlks(fLog, dsdf, sBeg, sEnd, nLevel, bCoverage=False):
 			dtE.adjust(0, 0, 0, 0, 1)
 
 		return (
-			das2.DasTime(dtB.year(), dtB.month(), dtB.dom(), dtB.hour(), dtB.minute()),
+			das3.DasTime(dtB.year(), dtB.month(), dtB.dom(), dtB.hour(), dtB.minute()),
 			(0, 0, 0, 0, 1, 0),
-			das2.DasTime(dtE.year(), dtE.month(), dtE.dom(), dtE.hour(), dtE.minute())
+			das3.DasTime(dtE.year(), dtE.month(), dtE.dom(), dtE.hour(), dtE.minute())
 		)
 
 	elif sPeriod == 'hourly':
@@ -176,9 +176,9 @@ def snapToTimeBlks(fLog, dsdf, sBeg, sEnd, nLevel, bCoverage=False):
 			dtE.adjust(0, 0, 0, 1)
 					
 		return (
-			das2.DasTime(dtB.year(), dtB.month(), dtB.dom(), dtB.hour()),
+			das3.DasTime(dtB.year(), dtB.month(), dtB.dom(), dtB.hour()),
 			(0, 0, 0, 1, 0, 0),
-			das2.DasTime(dtE.year(), dtE.month(), dtE.dom(), dtE.hour())
+			das3.DasTime(dtE.year(), dtE.month(), dtE.dom(), dtE.hour())
 		)
 				
 	elif sPeriod == 'daily':
@@ -186,9 +186,9 @@ def snapToTimeBlks(fLog, dsdf, sBeg, sEnd, nLevel, bCoverage=False):
 			dtE.adjust(0, 0, 1, 0)
 		
 		return (
-			das2.DasTime(dtB.year(), dtB.month(), dtB.dom()),
+			das3.DasTime(dtB.year(), dtB.month(), dtB.dom()),
 			(0, 0, 1, 0, 0, 0),
-			das2.DasTime(dtE.year(), dtE.month(), dtE.dom())
+			das3.DasTime(dtE.year(), dtE.month(), dtE.dom())
 		)
 
 	elif sPeriod == 'monthly':	
@@ -196,9 +196,9 @@ def snapToTimeBlks(fLog, dsdf, sBeg, sEnd, nLevel, bCoverage=False):
 			dtE.adjust(0, 1, 0, 0)
 
 		return (
-			das2.DasTime(dtB.year(), dtB.month(), 1),
+			das3.DasTime(dtB.year(), dtB.month(), 1),
 			(0, 1, 0, 0, 0, 0),
-			das2.DasTime(dtE.year(), dtE.month(), 1)
+			das3.DasTime(dtE.year(), dtE.month(), 1)
 		)
 
 	else:

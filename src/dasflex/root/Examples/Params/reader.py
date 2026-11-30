@@ -51,11 +51,11 @@ from os.path import dirname as dname
 from os.path import join as pjoin
 
 import numpy as np
-import das2
+import das3
 
 # Use included version to avoid spacepy home-dir write problem
-import das2.pycdf as pycdf
-import das2.pycdf.const as const
+import das3.pycdf as pycdf
+import das3.pycdf.const as const
 
 # ########################################################################### #
 # General code to deal with python2/3 and unicode/bytes
@@ -444,7 +444,7 @@ def sendDataPackets(cdf, dtBeg, dtEnd, lComp, bPolar):
 	# Output data in range
 	nPkts = 0
 	for i in range( aTime.shape[0] ):
-		dt = das2.DasTime(aTime[i])
+		dt = das3.DasTime(aTime[i])
 		
 		if dt < dtBeg or dt >= dtEnd: continue
 		
@@ -547,11 +547,11 @@ for details.
 		return queryErr(log, "Start and or Stop time is missing")
 		
 	try:
-		dtBeg = das2.DasTime(lArgs[1])
+		dtBeg = das3.DasTime(lArgs[1])
 	except:
 		return queryErr(log, "Couldn't parse time value '%s'"%lArgs[1])
 	try:
-		dtEnd = das2.DasTime(lArgs[2])
+		dtEnd = das3.DasTime(lArgs[2])
 	except:
 		return queryErr(log, "Couldn't parse time value '%s'"%lArgs[2])
 	
@@ -597,8 +597,8 @@ for details.
 		sPath = pjoin(sRoot, sF)
 		
 		try:
-			dtFileBeg = das2.DasTime(sBeg)
-			dtFileEnd = das2.DasTime(sEnd)
+			dtFileBeg = das3.DasTime(sBeg)
+			dtFileEnd = das3.DasTime(sEnd)
 			
 			# Since the themis files truncate the seconds field, round up by
 			# one second for the file end time...

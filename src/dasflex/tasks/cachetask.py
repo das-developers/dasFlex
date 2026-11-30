@@ -5,7 +5,7 @@ import os.path
 from os.path import join as pjoin
 import subprocess
 
-from das2.dastime import DasTime
+from das3.dastime import DasTime
 
 import dasflex.util.dsdf as D
 import dasflex.util.task as T

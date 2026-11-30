@@ -26,7 +26,7 @@
 import sys
 import math
 
-import das2
+import das3
 
 def write(s):
 	sys.stdout.buffer.write(s.encode('utf-8'))
@@ -40,8 +40,8 @@ def write(s):
 # data source using it's DSDF file.
 
 interval = int(sys.argv[1], 10) # <-- seconds
-beg_time = das2.DasTime(sys.argv[2])
-end_time = das2.DasTime(sys.argv[3])
+beg_time = das3.DasTime(sys.argv[2])
+end_time = das3.DasTime(sys.argv[3])
 
 header = '''<stream version="2.2">
   <properties 

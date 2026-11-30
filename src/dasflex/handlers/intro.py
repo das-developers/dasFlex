@@ -152,7 +152,7 @@ via the <a href="https://github.com/das-developers/das2dlm">das2dlm</a> module.<
 </ul>
 
 <p>In addition, custom scripts written in 
-<a href="https://github.com/das-developers/das2py">Python</a>, 
+<a href="https://github.com/das-developers/das3py">Python</a>, 
 or <a href="https://github.com/das-developers/das2pro">IDL</a>
 my utilize these data.</p>
 
@@ -198,7 +198,7 @@ or <a href="%(script)s/nodes.csv">nodes.csv</a> is sufficent.</p>
   |
   |- <a href="%(script)s/catalog.json">catalog.json</a> - A combined catalog of all data sources
   |     local to this server.  May be provided to <b>new_RootNode_url()</b> in das2C or
-  |     <b>das2.get_node()</b> in das2py.  When preforming multiple requests from the same
+  |     <b>das3.get_node()</b> in das3py.  When preforming multiple requests from the same
   |     server, this format is more efficent than <a herf="%(script)s/root.json">root.json</a>
   |     below but is not suitable for building distributed server catalogs.
   |
