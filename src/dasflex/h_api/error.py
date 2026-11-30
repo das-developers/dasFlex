@@ -96,7 +96,7 @@ def sendIncompatable(fLog, sInternalMsg, bSendContent=False):
 	}
 	sOut = json.dumps(dOut, ensure_ascii=False, sort_keys=True, indent=3)
 	fLog.write("   Not HAPI, %s"%sInternalMsg)	
-	_pout(sOut.encode('utf8'))
+	_pout(sOut)
 
 ##############################################################################
 def sendTodo(fLog, sMsg, bSendContent=False):
@@ -114,7 +114,7 @@ def sendTodo(fLog, sMsg, bSendContent=False):
 	
 	fLog.write('     TODO Error: %s'%sMsg)
 	
-	_pout(sOut.encode('utf8'))
+	_pout(sOut)
 
 ##############################################################################
 def paramCheck(fLog, sEndPoint, lLegal, form, bSendContent=False):

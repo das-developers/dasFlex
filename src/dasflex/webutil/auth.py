@@ -15,6 +15,12 @@ AUTH_SUCCESS = 0
 AUTH_FAIL    = 1
 AUTH_SRV_ERR = 2
 
+# Who is asking is established, they are just not allowed.  Kept apart from
+# AUTH_FAIL because handlers answer AUTH_FAIL with a 401, and a client that
+# gets a 401 after sending a login takes the password to be bad and stops
+# using it for every source in the realm.  This one is a 403.
+AUTH_DENIED  = 3
+
 # ########################################################################### #
 # Helpers #
 
@@ -707,7 +713,9 @@ def authByPassFile(dConf, fLog, dExpect):
 
 	Returns:  (nStatus, sRealm) if a status of AUTH_FAIL is returned
 		then a realm string is also returned so the end user can attempt
-		to provide a password suitable for the security realm
+		to provide a password suitable for the security realm.  AUTH_DENIED
+		means the password was right but the user is not in 'groups' or
+		'users'; the realm comes back with it but asking again won't help.
 	"""
 
 	# Check for server errors first
@@ -747,8 +755,8 @@ def authByPassFile(dConf, fLog, dExpect):
 			fLog.write("   INFO: Authenticated user %s granted access"%sUser)
 			return (AUTH_SUCCESS, None)
 
-	fLog.write("  ERROR: Password file authentication failed for '%s'"%sUser)
-	return (AUTH_FAIL, dExpect["realm"])
+	fLog.write("  ERROR: User '%s' authenticated but is not in the users or groups allowed"%sUser)
+	return (AUTH_DENIED, dExpect["realm"])
 
 
 # ########################################################################### #
@@ -773,7 +781,8 @@ def authorize(dConf, fLog, dInternal, dParams):
 	Returns: (int, str) -> (nRet, sRealm)
 	   It is presumed that this function will be called once, with an error
 	   return and that top level handlers should use the returned realm to
-	   craft and HTTP 401 message, then try again
+	   craft and HTTP 401 message, then try again.  AUTH_DENIED is the
+	   exception, it gets a 403 since trying again can't change the answer.
 	
 	The os.environ dictionary is consulted to get the value of the 
 	'HTTP_AUTHORIZATION' variable, as well as the upstream IP address.
@@ -818,6 +827,8 @@ def authorize(dConf, fLog, dInternal, dParams):
 	Returns:
 	  AUTH_SUCCESS - If at least one check passes
 	  AUTH_FAIL - If all access checks are processed normally but none succeed.
+	  AUTH_DENIED - If the user's password was right but no check lets that
+	     user in.
 	  AUTH_SRV_ERR - If there is a sever error when processing the request.
 	"""
 

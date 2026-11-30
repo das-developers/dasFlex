@@ -292,7 +292,18 @@ def handleReq(modUtil, sReqType, dConf, fLog, form, sPathInfo):
 				U.webio.pout("\r\n")
 				return 0
 
-		# Only other status out of auth is AUTH_SUCCESS, which means we proceed
+		if nRet == U.auth.AUTH_DENIED:
+			U.webio.forbidError(fLog,
+				"This login is valid on this server but is not permitted to read "
+				"this data source"
+			)
+			return 0
+
+		# Everything past here runs the reader, so a status this handler does
+		# not know must not get there by falling through
+		if nRet != U.auth.AUTH_SUCCESS:
+			U.webio.serverError(fLog, "Unknown authorization status %s"%nRet)
+			return 8
 
 	# Get the triggered commands of each type
 	lTmp = [ "%s=%s"%(sKey, dParams[sKey]) for sKey in dParams]

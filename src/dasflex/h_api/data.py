@@ -70,9 +70,10 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	if form.getfirst('include', '') == 'header':
 		bHeader = True
 	
+	# Goes into a shell command below.  Not checked again here, cgimain runs
+	# misc.checkParams() over every form value before any handler is called.
 	sHapiParam = form.getfirst('parameters','')
-	U.dsdf.checkParam(fLog, 'parameters', sHapiParam)
-	
+
 	sScript = U.webio.getScriptUrl()
 	
 	if 'DATASRC_ROOT' not in dConf:
@@ -109,13 +110,14 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 		
 	sNormParams = U.misc.normalizeOpts(sRdrParams)
 	
-	# Handle authorization
+	# HAPI has no way to ask for a login, so a source that limits reading at
+	# all is not served here, even for a request its own rules would let
+	# through (data past an AGE limit, say).  readAccess is not evaluated:
+	# U.auth works from a flex source's internal.json, not this DSDF string.
 	if 'readAccess' in dsdf:
-		nRet = U.auth.authorize(dConf, fLog, form, sDsdf, dsdf['readAccess'])
-		if nRet != U.auth.AUTH_SUCCESS:
-			error.sendIncompatable(fLog, "Data source requires authorization")
-			return 12
-	
+		error.sendIncompatable(fLog, "data source requires authorization", True)
+		return 12
+
 	
 	# Check to see if this datasource is compatable with the HAPI protocol
 	if bReqInterval and rInterval == 0.0:
