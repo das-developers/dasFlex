@@ -37,7 +37,7 @@ DAS2C_PATH=$(abspath ../das2C/build.$(N_ARCH))
 DAS2C_BINS=das1_ascii das1_bin_avg das2_ascii das2_bin_avg das2_bin_avgsec \
  das2_bin_peakavgsec das2_bin_ratesec das2_cache_rdr das2_from_das1 \
  das2_from_tagged_das1 das2_hapi das2_histo das2_psd das3_cdf das3_csv \
- das3_spice 
+ das3_spice
 
 DAS2C_LIBS=libcdf.so
 
@@ -78,7 +78,8 @@ handlers/info.py handlers/intro.py handlers/logo.py handlers/peers.py \
 handlers/resource.py handlers/timedata.py handlers/verify.py \
 \
 scripts/cgimain.py scripts/cgilog.py scripts/websocd.py scripts/cupdate.py \
-scripts/das2test.py scripts/mkroot.py scripts/todo.py scripts/cadd.py\
+scripts/das2test.py scripts/mkroot.py scripts/todo.py scripts/cadd.py \
+scripts/queue.py \
 \
 tasks/__init__.py tasks/cachetask.py tasks/covertask.py tasks/listtask.py \
 tasks/usagetask.py \
@@ -119,7 +120,7 @@ root/Examples/Waveform/vgr_data/WFROWPFX.FMT \
 
 SRC_FILES:=$(patsubst %,src/dasflex/%,$(SRC)) pyproject.toml MANIFEST.in
 
-SCRIPTS:=websocd cupdate das2test mkroot cadd
+SCRIPTS:=websocd cupdate das2test mkroot cadd queue
 # Task management not yet re-implimented
 # todo
 SCRIPT_MOD:=$(patsubst %,dasflex.scripts.%,$(SCRIPTS))
@@ -136,22 +137,33 @@ $(TEST_SRV)/lib/%:$(DAS2C_PATH)/%
 
 # ########################################################################### #
 
-.PHONY: build test test_srv test_dsdf install distclean clean dist
+.PHONY: build test test_srv test_dsdf cache_test install distclean clean dist
 
 # We have no C-code here, easy to guess the wheelfile name (until some new
 # fad takes over)
 build: dist/$(WHEEL_FILE)
 
-dist/$(WHEEL_FILE):$(SRC_FILES) build_venv/bin/python
+dist/$(WHEEL_FILE):$(SRC_FILES) build_venv/.complete
 	build_venv/bin/python -m build
 
-build_venv/bin/python:
+# The stamp, not the interpreter, satisfies make: the bare interpreter
+# path also exists when the venv was made but pip failed, and such a
+# half-made venv must not look finished.
+build_venv/.complete:
 	$(PY_BIN) -m $(VENV_MOD) build_venv
 	build_venv/bin/python -m pip install build
+	touch $@
 
 # Make sure top level scripts can at least run well enough to print their help
 # text, then run unittests.  Only auth.py has unittests so far. 
 test_srv:dist/$(WHEEL_FILE)
+	@if [ ! -f "$(DAS_WHEEL_PATH)" ]; then \
+	   echo "ERROR: $(DAS_WHEEL_FILE) not found in ../das2py/dist/." ;\
+	   echo "Your PY_BIN ($(PY_BIN)) is python $(PY_VER_TOK); the das2py" ;\
+	   echo "wheel next door is built for a different python.  Set PY_BIN" ;\
+	   echo "to the matching interpreter, e.g. PY_BIN=/usr/bin/python3.12" ;\
+	   exit 1 ;\
+	fi
 	$(PY_BIN) -m $(VENV_MOD) $(TEST_SRV)
 	./test_srv/bin/python -m pip install $(PIP_ARGS) $(DAS_WHEEL_PATH)
 	./test_srv/bin/python -m pip install $(PIP_ARGS) dist/$(WHEEL_FILE)
@@ -206,6 +218,13 @@ test_cdf:
 	./test_srv/bin/das_cdfinfo test_data/waveform.cdf
 
 test_data: $(DAS2C_TEST_LIBS) $(DAS2C_TEST_PROGS) test_random test_model test_avg test_csv test_cdf
+
+# End-to-end cache spot check: push a task for the builtin spectra
+# example, drain it with the worker, verify the block on disk.  Needs
+# a reachable redis broker (WORK_QUEUE_CONN in test_srv's conf); skips
+# politely when there is none so offline builds stay green.
+cache_test: $(DAS2C_TEST_LIBS) $(DAS2C_TEST_PROGS)
+	./test/cache_test.sh
 
 test:test_srv test_dsdf test_das2 test_forms test_data
 

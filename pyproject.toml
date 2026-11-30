@@ -1,7 +1,7 @@
 [project]
 name = "dasflex"
 version = "0.6rc2"
-dependencies = [ "das3py>=3.0.6"]
+dependencies = [ "das2py>=3.0.6", "redis"]
 description = "A multi-format data stream server implementing das3 and other APIs"
 readme = "README.md"
 requires-python = ">=3.7"
@@ -24,6 +24,7 @@ dasflex_cadd     = "dasflex.scripts.cadd:main"
 dasflex_das2test = "dasflex.scripts.das2test:main"
 dasflex_mkroot   = "dasflex.scripts.mkroot:main"
 dasflex_todo     = "dasflex.scripts.todo:main"
+dasflex_queue    = "dasflex.scripts.queue:main"
 
 [build-system]
 requires = [ "setuptools", "wheel" ]
