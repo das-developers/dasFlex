@@ -1,4 +1,5 @@
-![dasFlex Server Logo](src/dasflex/root/static/dasflex_lockup.png)
+
+<a href="https://github.com/das-developers/dasFlex/blob/main/src/dasflex/root/static/dasflex_lockup.png"><img src="https://github.com/das-developers/dasFlex/raw/main/src/dasflex/root/static/dasflex_lockup.png" width="254" alt="dasFlex Server Logo"></a>
 
 ## A multi-format space-physics data server
 
