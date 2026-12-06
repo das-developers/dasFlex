@@ -13,40 +13,13 @@ from lxml import etree
 import das3
 from das3.reader import getSchemaName, loadSchema
 
+from dasflex.webutil import webio
+
 # ########################################################################## #
 
 def pout(sOut):
-	sys.stdout.write(sOut)
-	sys.stdout.write('\r\n')
-
-_g_BrowserAgent = ['firefox','explorer','chrome','safari']
-
-def errorExit(sOut):
-	"""Cut down error handling for use before the util modules are loaded,
-	script must exit afte calling this or multiple HTTP headers will be 
-	emitted.
-	"""
-	
-	bClientIsBrowser = False
-	if "HTTP_USER_AGENT" in os.environ:
-		
-		sAgent = os.environ['HTTP_USER_AGENT'].lower()
-	
-		for sTest in _g_BrowserAgent:
-			if sAgent.find(sTest) != -1:
-				bClientIsBrowser = True
-				break	
-	pout("Status: 500 Internal Server Error\r\n")
-	
-	if bClientIsBrowser:
-		pout("Content-Type: text/plain; charset=utf-8\r\n\r\n")
-		pout(sOut)
-	else:
-		pout("Content-Type: text/plain; charset=utf-8\r\n\r\n")
-		pout(sOut)
-
-	sys.exit(5)
-
+	webio.pout(sOut)
+	webio.pout('\r\n')
 
 # ########################################################################### #
 def sendDisabled(fLog, dConf):
@@ -292,8 +265,9 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	if ('ALLOW_VALIDATE_FROM' not in dConf):
 		dConf['ALLOW_VALIDATE_FROM'] = '127.0.0.1/8 ::1'
 
-	if ('REMOTE_ADDR' not in os.environ) or \
-		(not U.auth.authByAddress(fLog, os.environ['REMOTE_ADDR'], dConf['ALLOW_VALIDATE_FROM'])):
+	dEnv = webio.env()
+	if ('REMOTE_ADDR' not in dEnv) or \
+		(not U.auth.authByAddress(fLog, dEnv['REMOTE_ADDR'], dConf['ALLOW_VALIDATE_FROM'])):
 		U.webio.notFoundError(fLog, "/verify not found")
 		return 0
 	

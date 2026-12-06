@@ -2,10 +2,12 @@
 
 import sys
 
+from dasflex.webutil import webio
+
 ##############################################################################
 def pout(sOut):
-	sys.stdout.write(sOut)
-	sys.stdout.write('\r\n')
+	webio.pout(sOut)
+	webio.pout('\r\n')
 	
 ##############################################################################
 def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):

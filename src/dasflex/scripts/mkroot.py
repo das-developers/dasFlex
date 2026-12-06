@@ -50,8 +50,18 @@ def copyFile(path, sDest, dRep):
 
 		with path.open(mode='r') as fIn:
 			sTplt = fIn.read()
-			with open(sDest, "w") as fOut:
-				fOut.write(sTplt%dRep)
+
+		# A template may want values this program does not have, the
+		# websocket service example is one.  Leave such a file out
+		# instead of stopping half way through setting up the root.
+		try:
+			sOut = sTplt%dRep
+		except KeyError as e:
+			pinfo("   skipped, no value for %s"%e)
+			return None
+
+		with open(sDest, "w") as fOut:
+			fOut.write(sOut)
 	else:
 		pinfo("%s -> %s"%(str(path), sDest))
 
@@ -188,8 +198,8 @@ def main():
 
 	if not os.path.isdir(sRoot):
 		try:
-			os.makedirs(sDestDir, 0o775, True)
-		except:
+			os.makedirs(sRoot, 0o775, True)
+		except OSError:
 			perr("Can't create the top level directory, %s.  Do that manually and re-run"%sRoot)
 			return 13
 
@@ -228,6 +238,15 @@ def main():
 	# Save off the python executable used to run this command
 	dRep['PY_INTERPRETER'] = sys.executable
 
+	# The files Apache's mod_wsgi loads get a directory to themselves.  Apache
+	# has to be allowed to read it, which should not be true of etc/, the
+	# password file is there.
+	dRep['WSGI_DIR'] = pjoin(sRoot, 'wsgi')
+
+	# The python installation or virtual environment this program runs from,
+	# mod_wsgi is pointed at the same one.
+	dRep['PY_HOME'] = sys.prefix
+
 	# Dictionary is setup, now read and output files
 
 	# Start here:  
@@ -240,7 +259,7 @@ def main():
 	dDirs = {
 		'etc'           : dRep['ETC_DIR'], 
 		'static'        : dRep['STATIC_DIR'],
-		'sdef.commands' : "%s/include"%sRoot
+		'wsgi'          : dRep['WSGI_DIR']
 	}
 
 	if opts.bExamples:
@@ -283,8 +302,11 @@ def main():
    
     SetEnv DASFLEX_CONFIG %s
 
-is set in your Apache <Directory> block for the CGI bin area.
-'''%sConfFile)
+is set in your Apache configuration for the server's URL.  An example
+configuration for running under mod_wsgi was written to:
+
+    %s
+'''%(sConfFile, pjoin(dRep['WSGI_DIR'], 'apache.conf.example')))
 	return 0
 
 # ########################################################################### #

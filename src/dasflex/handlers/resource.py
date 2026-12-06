@@ -62,7 +62,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	U.webio.pout("\r\n")
 		
 	with open(sFile, 'rb') as fIn:
-		sys.stdout.buffer.write(fIn.read())
+		U.webio.pout(fIn.read())
 	
 	return 0
 

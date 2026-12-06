@@ -10,7 +10,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	interface
 	"""
 	
-	pout = sys.stdout.write
+	pout = U.webio.pout
 	
 	sPtrn = "%s/logo.*"%dConf['RESOURCE_PATH']
 	

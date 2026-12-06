@@ -12,12 +12,14 @@ from urllib.parse import quote_plus as urlEnc
 from urllib.parse import unquote_plus as urlDec
 from urllib.parse import parse_qsl as queryDec
 
+from dasflex.webutil import webio
+
 U = None # Namespace placeholder for the webutil module
 
 ##############################################################################
 def pout(sOut):
-	sys.stdout.write(sOut)
-	sys.stdout.write('\r\n')
+	webio.pout(sOut)
+	webio.pout('\r\n')
 
 
 # ########################################################################## #
@@ -108,112 +110,153 @@ def _defaultName(fLog, dConf, dParams, sLocalId, dTargOut):
 
 # ########################################################################## #
 
-def _mkMsgBody(form, nCmdRet, bHdrSent):
-	"""The command did not output a message body, do something so apache doesn't 
-	freak out"""
+# What the shell's own exit codes mean, for the person fixing the server
+g_dShellExit = {
+	126: "a program named in the pipeline could not be run (check its permissions)",
+	127: "a program named in the pipeline was not found on the server",
+}
 
-	bOutHtml = False
-	if not bHdrSent:
-		if nCmdRet == 0:
-			U.webio.pout('Status: 400 Bad Request\r\n')
-		else:
-			U.webio.pout('Status: 500 Internal Server Error\r\n')
+def _isDasStream(sMimeType):
+	"""Can a das exception packet be added to output of this type?  True for
+	das2 and das3 packet streams, in their binary and text forms."""
+	sMime = sMimeType.split(';')[0].strip().lower()
+	return sMime in (
+		'application/vnd.das2.das2stream', 'text/vnd.das2.das2stream',
+		'application/vnd.das.stream', 'text/vnd.das.stream'
+	)
 
-		if U.webio.isBrowser():
-			U.webio.pout("Content-Type: text/html; charset=utf-8\r\n\r\n")
-			bOutHtml = True
-		else:
-			U.webio.pout("Content-Type: text/plain; charset=utf-8\r\n\r\n")
+def _logRef(fLog):
+	"""A few words that pick this request out of the activity log: the time
+	and request id every log line of the request starts with.  Someone who
+	may not read the log can pass this on to someone who may."""
+	return getattr(fLog, 'sPrefix', '')
 
-	# Everything shown below came from the client (URL, parameter names and
-	# values, the Referer header), so it is escaped before it goes into html.
-	sReferer = "the previous page"
-	sRef = os.environ.get('HTTP_REFERER', '')
+def _noOutputPage(dConf, fLog, form, nCmdRet):
+	"""Tell a person at a browser that their request produced nothing.
+
+	The page says what happened in plain words, lists the request and gives
+	a reference into the activity log.  What the reader programs wrote to
+	their error channel is not shown, nor is the command line, see the rule
+	at _failReply().
+	"""
+	pout = U.webio.pout
+
+	# Everything listed below came from the client (URL, parameter names
+	# and values, the Referer header), so it is escaped before it goes
+	# into html.
+	lParams = ['<li>URL = %s</li>'%html.escape(U.webio.getUrl())]
+	for sKey in form.keys():
+		if form[sKey].file: continue
+		lParams.append("<li>%s = %s</li>"%(
+			html.escape(sKey), html.escape(str(form.getfirst(sKey, None)))
+		))
+
+	sBack = "the previous page"
+	sRef = webio.env().get('HTTP_REFERER', '')
 	if sRef.startswith(('http://', 'https://')):
-		sReferer = '<a href="%s">the previous page</a>'%html.escape(sRef, quote=True)
-	
-	if bOutHtml:
+		sBack = '<a href="%s">the previous page</a>'%html.escape(sRef, quote=True)
 
-		lParams = ['<li>URL = %s</li>'%html.escape(U.webio.getUrl()) ]
-		for sKey in form.keys():
-			if form[sKey].file: continue
-			lParams.append("<li>%s = %s </li>"%(
-				html.escape(sKey), html.escape(str(form.getfirst(sKey, None)))
-			))
+	sLogLink = "the server's activity log"
+	if dConf.get('VIEW_LOG_URL'):
+		sLogLink = '<a href="%s">the activity log</a>'%html.escape(
+			dConf['VIEW_LOG_URL'], quote=True
+		)
 
-		if nCmdRet == 0:
-			U.webio.pout('''
-<!DOCTYPE html>
-<html><head><title>No Output</title></head>
-<body>
-<h3>Successfully Did Nothing</h3>
-<p>The program servicing your request ran sucessfully, but produced no output.
-Typically this happens when requesting a non-das format and there isn't any
-data available that would satisfy the following request parameters:</p>
-<ul>
-%s
-</ul>
-<p>You could try returning to %s and selecting a different parameter range, 
-or sending a message to the technical contact for this data source.</p>
-</body>
-</html>
-'''%('\n'.join(lParams), sReferer))
-
-		else:
-			U.webio.pout('''
-<!DOCTYPE html>
-<html><head><title>No Output</title></head>
-<body>
-<h3>Query Processing Error</h3>
-<p>The program servicing your request finished with an error code and produced
-no output.  Typically this happens when requesting a non-das data format and
-the server is misconfigured.<p>
-<p>That's a bummer, but lets get this fixed.  Please contact the server
-administrator and provide them with the following information:
-<ul>
-%s
-</ul>
-<p>Thanks for your help.</p>
-</body>
-</html>
-'''%('\n'.join(lParams)) )
-
+	if nCmdRet == 0:
+		pout('Status: 400 Bad Request\r\n')
+		sTitle = "No data came back"
+		sWhat = """<p class="lead">The program that reads this data source ran
+without complaint but sent nothing at all.</p>
+<p>Most often that means there is no data for the time range or options asked
+for.  You could go back to %s and try a different range."""%sBack
 	else:
-		lParams = [ 'URL = %s'%(U.webio.getUrl()) ]
-		for sKey in form.keys():
-			if form[sKey].file: continue
-			lParams.append("%s = %s"%(sKey, form.getfirst(sKey, None)))
+		pout('Status: 500 Internal Server Error\r\n')
+		sTitle = "The data request failed"
+		sWhy = ""
+		if nCmdRet in g_dShellExit:
+			sWhy = "  Exit code %d usually means %s."%(nCmdRet, g_dShellExit[nCmdRet])
+		sWhat = """<p class="lead">The programs that read and convert this data
+source stopped with an error (exit code %d) before sending any data.</p>
+<p>This is a problem on the server and not with your request.%s  Please let the
+server's administrator know, the details below are what they will ask for."""%(
+			nCmdRet, sWhy)
 
-		if nCmdRet == 0:
-			U.webio.pout('''
-# Successfully Did Nothing
-The program servicing your request ran sucessfully, but produced no output.
-Typically this happens when requesting a non-das format and there isn't any
-data available that would satisfy the following request parameters:
+	pout('Content-Type: text/html; charset=utf-8\r\n\r\n')
+	U.page.head(dConf, sTitle)
+	pout('<body>\n<div class="main">\n')
+	U.page.sidenav(dConf, fLog, True)
+	pout('<div class="article">\n<h1>%s</h1>\n%s</p>\n'%(sTitle, sWhat))
 
-```
-%s
-```
-You could try returning to %s and selecting a different parameter range, 
-or sending a message to the technical contact for this data source.
-'''%('\n'.join(lParams), sReferer))
+	pout('<h2>The request</h2>\n<ul>\n%s\n</ul>\n'%'\n'.join(lParams))
 
-		else:
-			U.webio.pout('''
-# Query Processing Error
-The program servicing your request finished with an error code and produced
-no output.  Typically this happens when requesting a non-das data format and
-the server is misconfigured.
+	sRef = _logRef(fLog)
+	if sRef:
+		pout('<p>Reference: <code>%s</code></p>\n'%html.escape(sRef))
 
-That's a bummer, but lets get this fixed.  Please contact the server
-administrator and provide them with the following information:
+	pout('<p>The full record of this request is in %s, look for the '
+	     'reference above.</p>\n'%sLogLink)
 
-```
-%s
-```
+	pout('</div>\n</div>\n</body>\n</html>\n')
 
-Thanks for your help.
-'''%('\n'.join(lParams)))
+
+def _failReply(dConf, fLog, form, nRet, sStdErr, bHdrSent, sMimeType, sDasVer):
+	"""Finish the reply for a pipeline that failed or stayed silent.
+
+	The rule for what a client is told: what a program writes to its
+	standard output is the reply and goes to whoever asked, error packets
+	a reader chooses to send included.  What it writes to standard error
+	goes to the activity log and nowhere else, and who may read the log is
+	decided in one place, the log viewer.  So the replies made here name
+	the exit code and give a reference into the log, and do not repeat
+	the programs' messages or the command line.
+
+	Exactly one of three replies is right, depending on how far the output
+	got and on who is asking.
+
+	:param nRet: exit value of the pipeline, 0 if it claimed success
+	:param bHdrSent: True if data output began, the headers are then gone
+	:param sMimeType: the type the output was to have
+	:param sDasVer: the das stream version asked for, may be empty
+	"""
+	# The messages themselves are already in the log, line by line
+	if nRet != 0:
+		fLog.write("Non-zero exit value, %d from pipeline"%nRet)
+
+	sRef = _logRef(fLog)
+	sSeeLog = ""
+	if sRef:
+		sSeeLog = "  The server's activity log has the details, reference: %s"%sRef
+	sFailed = "The reader for this data source failed, exit code %d.%s"%(nRet, sSeeLog)
+
+	# 1. Data was already going out when things went wrong.  The status and
+	#    headers can't be taken back.  A das stream can carry the news in an
+	#    exception packet; any other format just ends early, adding das
+	#    packets to a CSV or CDF file would only damage it further.
+	if bHdrSent:
+		if _isDasStream(sMimeType):
+			U.webio.serverError(None, sFailed, True, sDasVer)
+		return
+
+	# 2. Nothing has been sent and a person is looking at a browser
+	if U.webio.isBrowser():
+		_noOutputPage(dConf, fLog, form, nRet)
+		return
+
+	# 3. Nothing has been sent and a program is asking.  das clients expect
+	#    a stream holding an exception packet.
+	if nRet != 0:
+		U.webio.serverError(None, sFailed, False, sDasVer)
+	else:
+		# Readers are supposed to send at least a stream header even when
+		# they have no data.  One that sends nothing is covered for here
+		# with the answer it should have given.
+		fLog.write("Reader exited without error and without any output")
+		U.webio.pout("Status: 400 Bad Request\r\n")
+		U.webio.dasExcept(
+			'NoDataInInterval',
+			"The reader for this data source produced no output for this request",
+			None, False, sDasVer
+		)
 
 
 # ########################################################################## #
@@ -350,29 +393,15 @@ def handleReq(modUtil, sReqType, dConf, fLog, form, sPathInfo):
 		fLog, sCmd, sMimeType, sContentDis, sOutFile
 	)
 
-	# If no headers have been sent, default to html
-	if not bMsgBody:
-		_mkMsgBody(form, nRet, bHdrSent)
-
 	U.webio.flushOut()
 
 	# Make sure the standard error output of the command shows up in the log
 	for sLine in sStdErr.split('\n'):
 		fLog.write(sLine.strip())
 
-	# Code below ASSUMES that errors can be sent in either das2 or das3 format.
-	# Don't make than assumption!  If the format is a das stream send data in
-	# band, otherwise, don't send a message body
-
-	if nRet != 0:
+	if (nRet != 0) or (not bMsgBody):
 		sVer = ""
 		if 'format.version' in dParams: sVer = dParams['format.version']
+		_failReply(dConf, fLog, form, nRet, sStdErr, bHdrSent, sMimeType, sVer)
 
-		U.webio.serverError(
-			fLog, 
-			"exec: %s\n%s\nNon-zero exit value, %d from pipeline"%(sCmd, sStdErr, nRet ), 
-			bHdrSent,
-			sVer
-		)
-	
 	return nRet

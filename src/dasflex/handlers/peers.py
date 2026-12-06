@@ -29,7 +29,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 			
 	U.webio.pout('<?xml version="1.0" encoding="UTF-8" ?>\n')
 	U.webio.pout('<?xml-stylesheet type="text/xsl" href='
-	     '"%s/static/das2server.xsl"?>\n'%os.environ['SCRIPT_NAME'])
+	     '"%s/static/das2server.xsl"?>\n'%U.webio.env()['SCRIPT_NAME'])
 	U.webio.pout('<das2server>\n')
 	U.webio.pout('  <peers>\n')
 	

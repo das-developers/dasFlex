@@ -3,9 +3,8 @@
 These instructions build das2C, dasFlex and, optionally, das3py from source
 in sibling directories, run the dasFlex test suite, and install the result
 into a self-contained area.  This is the route for developing dasFlex and
-for sites that want to run from their own checkouts.  Once dasFlex is
-published on PyPI, most installs will need only das2C from this page (see
-the [README](../README.md)).
+for sites that want to run from their own checkouts.  Most servers need none
+of it: the [README](../README.md) installs everything with `pip`.
 
 In the instructions below, the `$` character at the start of a line marks a
 command to run in a Bourne-compatible shell (bash, ksh, etc.).
@@ -208,4 +207,12 @@ root; any other account is fine.
 ```bash
 $ sudo chown -R root:root $PREFIX
 $ sudo chown $LOGNAME $PREFIX/cache   # i.e. any non-apache, non-root account
+```
+
+## Other ways to install
+
+### From Conda (uncommon)
+
+```bash
+conda install -c dasdevelopers dasflex
 ```

@@ -14,7 +14,7 @@
 # though N_ARCH is still set for older install methods.
 
 # Make sure this matches with pyproject.toml
-VERSION:=0.6rc3
+VERSION:=0.2.0
 
 ifeq ($(PY_BIN),)
 PY_BIN=$(shell which python)
@@ -80,7 +80,8 @@ handlers/d3form.py handlers/debug.py handlers/directory.py handlers/id.py \
 handlers/info.py handlers/intro.py handlers/logo.py handlers/peers.py \
 handlers/resource.py handlers/verify.py \
 \
-scripts/cgimain.py scripts/cgilog.py scripts/websocd.py scripts/cupdate.py \
+scripts/cgimain.py scripts/cgilog.py scripts/wsgimain.py scripts/wsgilog.py \
+scripts/websocd.py scripts/cupdate.py \
 scripts/das2test.py scripts/mkroot.py scripts/cadd.py \
 scripts/queue.py \
 \
@@ -95,6 +96,7 @@ webutil/task.py webutil/webio.py \
 root/etc/dasflex.conf.example.in \
 root/etc/mime.json.example \
 root/etc/das2peers.ini.example.in \
+root/wsgi/dasflex.wsgi root/wsgi/dasflex_log.wsgi root/wsgi/apache.conf.example.in \
 root/Examples/_dirinfo_.dsdf \
 root/Examples/UNLICENSE \
 root/Examples/Auth/sine.py \
@@ -177,7 +179,7 @@ endif
 	./test_srv/bin/python -m pip install $(PIP_ARGS) dist/$(WHEEL_FILE)
 	./test_srv/bin/python -m pip install $(PIP_ARGS) --force-reinstall --no-deps dist/$(WHEEL_FILE)
 	@for MOD in $(SCRIPT_MOD) ; do ./test_srv/bin/python -m $$MOD -h ; done
-	./test_srv/bin/python -m unittest dasflex.webutil.auth
+	./test_srv/bin/python -m unittest dasflex.webutil.auth dasflex.webutil.webio
 	./test_srv/bin/dasflex_mkroot $(PWD)/test_srv BUILD_HOST
 
 # Test importing DSDF files

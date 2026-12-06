@@ -76,7 +76,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	The job of this source is to create directory listings to assist wget
 	of pages from a das server
 	"""
-	sRequestUrl = "%s%s"%(U.webio.getScriptUrl(), os.getenv("PATH_INFO"))
+	sRequestUrl = "%s%s"%(U.webio.getScriptUrl(), U.webio.env().get("PATH_INFO"))
 
 	sNotFound = "Directory %s does not exist on this server."%sRequestUrl
 	lNotFound = [
@@ -104,7 +104,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	#lOut = [] 
 	#tData = ("%s/root/"%dConf['DATASRC_ROOT'], lOut, fLog)
 	
-	sWebPath = os.getenv("PATH_INFO")  # Knock off leading '/source'
+	sWebPath = U.webio.env().get("PATH_INFO")  # Knock off leading '/source'
 	if sWebPath == '/source': sWebPath = '/source/'
 	
 	if not sWebPath.startswith('/source/'):

@@ -1,6 +1,7 @@
 """Helpers for running sub-commands"""
 
 import sys
+import signal
 import subprocess
 import select
 import fcntl
@@ -607,6 +608,45 @@ def filename(fLog, dConf, dParams, lTranslate, dTarg):
 	return (sMime, sDisp, sName)
 
 # ########################################################################## #
+def _startPipeline(uCmd):
+	"""Start a shell command line with its output and error streams piped
+	back here.
+
+	The shell gets a process group of its own (start_new_session), and the
+	programs it starts for each stage of a pipeline inherit it.  That gives
+	_endPipeline() one handle on all of them.
+	"""
+	# Change shell=False, and fix fillDsdfDefaults to work on windows
+	return subprocess.Popen(uCmd, shell=True, stdout=subprocess.PIPE,
+	                        stderr=subprocess.PIPE, bufsize=-1,
+	                        start_new_session=True)
+
+def _endPipeline(fLog, proc):
+	"""Make sure nothing is left behind by a command, whatever way the
+	function running it is left.
+
+	Under CGI this did not need saying.  If the client went away the script
+	died, its ends of the pipes closed with it, and the reader programs were
+	stopped by the system the next time they wrote.  A WSGI process lives on,
+	so a reader abandoned mid stream would sit blocked on a full pipe, and
+	its pipes would stay open in this process, until the server restarted.
+	"""
+	if proc.poll() is None:
+		fLog.write("Stopping command, the reply ended before it did")
+		try:
+			os.killpg(proc.pid, signal.SIGTERM)
+			try:
+				proc.wait(5)
+			except subprocess.TimeoutExpired:
+				os.killpg(proc.pid, signal.SIGKILL)
+				proc.wait()
+		except OSError:
+			pass     # Already gone
+
+	proc.stdout.close()
+	proc.stderr.close()
+
+# ########################################################################## #
 def sendCmdOutput(fLog, uCmd, sMimeType, sContentDis, sOutFile):
 	"""Send the output of a command pipeline as an HTTP message body.
 	
@@ -635,10 +675,13 @@ def sendCmdOutput(fLog, uCmd, sMimeType, sContentDis, sOutFile):
 	# Solution: Check the 1st non-zero read from stdout, if it starts
 	# with anything that looks like <stream> then you're good, say it's data
 	
-	# Change shell=False, and fix fillDsdfDefaults to work on windows
-	proc = subprocess.Popen(uCmd, shell=True, stdout=subprocess.PIPE, 
-	                        stderr=subprocess.PIPE, bufsize=-1)
-	
+	proc = _startPipeline(uCmd)
+	try:
+		return _sendCmdOutput(fLog, proc, sMimeType, sContentDis, sOutFile)
+	finally:
+		_endPipeline(fLog, proc)
+
+def _sendCmdOutput(fLog, proc, sMimeType, sContentDis, sOutFile):
 	fdStdOut = proc.stdout.fileno()
 	fdStdErr = proc.stderr.fileno()
 	
@@ -717,9 +760,13 @@ def getCmdOutput(fLog, uCmd):
 	a large amount of output is expected.
 	"""
 	
-	proc = subprocess.Popen(uCmd, shell=True, stdout=subprocess.PIPE, 
-	                        stderr=subprocess.PIPE, bufsize=-1)
-	
+	proc = _startPipeline(uCmd)
+	try:
+		return _getCmdOutput(fLog, proc)
+	finally:
+		_endPipeline(fLog, proc)
+
+def _getCmdOutput(fLog, proc):
 	fdStdOut = proc.stdout.fileno()
 	fdStdErr = proc.stderr.fileno()
 	

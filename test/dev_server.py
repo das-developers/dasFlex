@@ -15,6 +15,12 @@ and has had no hardening at all, do not expose it to a network.
 Why not ``python -m http.server --cgi``?  That handler was deprecated in
 python 3.13 and is removed in 3.15, and it can't map a URL path onto a
 script that lives outside the document root.
+
+With -w the server is run the other way it can be deployed: as a WSGI
+application inside this one long lived process, answering one request at a
+time.  That is the mode to use when checking that nothing leaks from one
+request into the next.  Python sources are then only read at startup, so
+restart after an edit.
 """
 
 import argparse
@@ -55,7 +61,11 @@ def derivedConf(sBaseConf, sOutDir, sUrl):
 		'RESOURCE_PATH': '"%s"'%pjoin(sSrc, 'dasflex', 'root', 'static'),
 		'SERVER_URL':    '"%s/das/server"'%sUrl,
 		'VIEW_LOG_URL':  '"%s/das/log"'%sUrl,
+		# Without a log directory requests are logged to this terminal and
+		# the log viewer has nothing to show.
+		'LOG_PATH':      '"%s"'%pjoin(sOutDir, 'log'),
 	}
+	os.makedirs(pjoin(sOutDir, 'log'), exist_ok=True)
 
 	lOut = []
 	with open(sBaseConf, 'r', encoding='utf-8') as fIn:
@@ -241,6 +251,55 @@ class CgiHandler(BaseHTTPRequestHandler):
 		self.wfile.flush()
 
 
+def wsgiServer(opts):
+	"""Make a server that runs the dasflex WSGI application in this process.
+
+	wsgiref is the WSGI server from the standard library.  It is single
+	threaded: a long download holds up every other request until it is done.
+	Production servers get around that with a pool of processes.
+	"""
+	from wsgiref.simple_server import make_server, WSGIRequestHandler
+
+	# Stand in for "SetEnv DASFLEX_CONFIG" and for MODULE_PATH, which only
+	# the CGI script reads.
+	os.environ['DASFLEX_CONFIG'] = g_dCfg['conf']
+	if not opts.installed:
+		sys.path.insert(0, pjoin(g_sProjDir, 'src'))
+	from dasflex.scripts.wsgimain import application
+	from dasflex.scripts import wsgilog
+
+	# URL prefix -> application, in the order of g_lRoutes
+	lApps = [(g_lRoutes[0][0], application), (g_lRoutes[1][0], wsgilog.application)]
+
+	def mounted(dEnv, fStartResponse):
+		"""Do what "WSGIScriptAlias /das/server ..." does in Apache: split
+		the URL path into the part that selects the application
+		(SCRIPT_NAME) and the part the application gets to see (PATH_INFO).
+		"""
+		sPath = dEnv.get('PATH_INFO', '')
+		for (sPrefix, fApp) in lApps:
+			if (sPath == sPrefix) or sPath.startswith(sPrefix + '/'):
+				dEnv['SCRIPT_NAME'] = sPrefix
+				dEnv['PATH_INFO'] = sPath[len(sPrefix):]
+				# The bind address is not what the browser typed, prefer its Host
+				if dEnv.get('HTTP_HOST'):
+					dEnv['SERVER_NAME'] = dEnv['HTTP_HOST'].split(':')[0]
+				return fApp(dEnv, fStartResponse)
+
+		if sPath in ('/', '/das', '/das/'):
+			fStartResponse('302 Found', [('Location', lApps[0][0])])
+			return []
+		fStartResponse('404 Not Found', [('Content-Type', 'text/plain')])
+		return [("Try %s\n"%lApps[0][0]).encode('utf-8')]
+
+	class Quiet(WSGIRequestHandler):
+		# One line per request on the terminal is noise next to the
+		# server's own log, keep only the errors.
+		def log_request(self, *args, **kwargs): pass
+
+	return make_server(opts.bind, opts.port, mounted, handler_class=Quiet)
+
+
 def main():
 	psr = argparse.ArgumentParser(description=__doc__.split('\n')[0])
 	psr.add_argument('-c', '--config', metavar='FILE',
@@ -255,6 +314,9 @@ def main():
 	psr.add_argument('-i', '--installed', action='store_true',
 		help="use the config as given, so the dasflex package installed "
 		     "in the venv is served instead of the source tree")
+	psr.add_argument('-w', '--wsgi', action='store_true',
+		help="run the server as a WSGI application inside this process "
+		     "instead of starting a CGI script for each request")
 	opts = psr.parse_args()
 
 	if not os.path.isfile(opts.config):
@@ -276,9 +338,12 @@ def main():
 				sys.stderr.write("Catalog build failed, see above\n")
 				return 14
 
-	srv = ThreadingHTTPServer((opts.bind, opts.port), CgiHandler)
-	sys.stderr.write("Config:  %s\nServing: %s/das/server\n(Ctrl-C to stop)\n"%(
-		g_dCfg['conf'], sUrl))
+	if opts.wsgi:
+		srv = wsgiServer(opts)
+	else:
+		srv = ThreadingHTTPServer((opts.bind, opts.port), CgiHandler)
+	sys.stderr.write("Config:  %s\nServing: %s/das/server as %s\n(Ctrl-C to stop)\n"%(
+		g_dCfg['conf'], sUrl, "WSGI, in this process" if opts.wsgi else "CGI"))
 	try:
 		srv.serve_forever()
 	except KeyboardInterrupt:

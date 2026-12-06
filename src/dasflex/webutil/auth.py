@@ -3,6 +3,7 @@
 import os
 import base64
 import hmac
+import threading
 import os.path
 
 import unittest
@@ -10,6 +11,7 @@ import unittest
 import das3
 
 from . import command
+from . import webio
 
 AUTH_SUCCESS = 0
 AUTH_FAIL    = 1
@@ -600,8 +602,9 @@ def _getUserPasswd(fLog):
 	"""
 	Returns:  (username, password, bSrvErr)
 	"""	
-	if 'HTTP_AUTHORIZATION' in os.environ:
-		sAuth = os.environ['HTTP_AUTHORIZATION']
+	dEnv = webio.env()
+	if 'HTTP_AUTHORIZATION' in dEnv:
+		sAuth = dEnv['HTTP_AUTHORIZATION']
 		
 		if sAuth.startswith('Basic') and len(sAuth) > 12:
 			sAuthPlain = base64.b64decode(sAuth[6:]).decode('utf-8')
@@ -626,11 +629,13 @@ def _getUserPasswd(fLog):
 # traditional DES (htpasswd -d), SHA-256 and SHA-512 crypt (htpasswd -2, -5)
 # and bcrypt (htpasswd -B).  It does not handle Apache's own $apr1$ MD5.
 #
-# crypt() returns a pointer to static storage and is not thread safe.  Fine
-# under CGI, one request per process; switch to crypt_r() before calling
-# this from a threaded server.
+# crypt() returns a pointer to storage it reuses on every call, so two
+# threads checking passwords at once could read each other's answer.  A lock
+# makes callers take turns.  The answer is copied into a python bytes object
+# as the call returns, which is still inside the lock.
 
 _g_fnCrypt = None
+_g_lockCrypt = threading.Lock()
 
 def _libCrypt(fLog):
 	"""Load crypt() from the C library, once.
@@ -674,7 +679,8 @@ def checkPasswd(fLog, sPasswd, sHash):
 		return AUTH_SRV_ERR
 
 	try:
-		xTest = fn(sPasswd.encode('utf-8'), sHash.encode('utf-8'))
+		with _g_lockCrypt:
+			xTest = fn(sPasswd.encode('utf-8'), sHash.encode('utf-8'))
 	except ValueError:  # embedded NUL
 		return AUTH_FAIL
 
@@ -863,7 +869,7 @@ def authorize(dConf, fLog, dInternal, dParams):
 	   craft and HTTP 401 message, then try again.  AUTH_DENIED is the
 	   exception, it gets a 403 since trying again can't change the answer.
 	
-	The os.environ dictionary is consulted to get the value of the 
+	The request variables (webio.env()) are consulted to get the value of the 
 	'HTTP_AUTHORIZATION' variable, as well as the upstream IP address.
 
 	An example of an authorization area within a flex.json file follows:
@@ -913,9 +919,10 @@ def authorize(dConf, fLog, dInternal, dParams):
 
 	# See if the request comes from a system that has been configured with
 	# auto-allow access in dasflex.conf:
-	if 'ALLOW_TEST_FROM' in dConf and 'REMOTE_ADDR' in os.environ:
-		if authByAddress(fLog, os.environ['REMOTE_ADDR'], dConf['ALLOW_TEST_FROM']):
-			fLog.write("   INFO: Host %s authorized for access"%os.environ['REMOTE_ADDR'])
+	dEnv = webio.env()
+	if 'ALLOW_TEST_FROM' in dConf and 'REMOTE_ADDR' in dEnv:
+		if authByAddress(fLog, dEnv['REMOTE_ADDR'], dConf['ALLOW_TEST_FROM']):
+			fLog.write("   INFO: Host %s authorized for access"%dEnv['REMOTE_ADDR'])
 			return (AUTH_SUCCESS, None)
 	
 	dAllow = _getElement(fLog, dInternal, ('authorization','allow'))

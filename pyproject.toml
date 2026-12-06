@@ -1,6 +1,6 @@
 [project]
 name = "dasflex"
-version = "0.6rc3"
+version = "0.2.0"
 dependencies = [ "das3py>=3.0.6", "redis"]
 description = "A multi-format data stream server implementing das3 and other APIs"
 readme = "README.md"

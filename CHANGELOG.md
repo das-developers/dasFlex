@@ -3,13 +3,35 @@
 Notable changes to dasFlex.  Newest first.  This is a summary for people
 who run a server, not a full history; `git log` has the rest.
 
-## Unreleased
+## 0.2.0 (not yet released)
 
 Changes since [v0.1.0](https://github.com/das-developers/dasFlex/tree/v0.1.0).
 
 Restores what the python server could do before its standard library
 pieces were retired, and gives the pages a new look.  Still CGI under
 Apache, still form based.
+
+### Running under mod_wsgi
+
+- The server is now a WSGI application and can run inside Apache with
+  mod_wsgi.  Apache keeps a pool of dasFlex processes, so python and das3
+  are loaded once per process instead of once per request.  Pages and
+  catalog files answer in a few milliseconds, they took a quarter second.
+
+- `dasflex_mkroot` writes `wsgi/apache.conf.example` in the server root,
+  with your paths filled in.  The README has the short version.
+
+- `processes=` in that file is the number of downloads that can run at the
+  same time.  `threads=1` is required.
+
+- CGI still works, `dasflex_cgimain` and `dasflex_cgilog` now start the
+  same application for one request.  Nothing changes for a site that stays
+  on CGI.
+
+- Reader programs are stopped when a client drops a download part way.
+
+- The activity log viewer tells apart requests that one process answered
+  in the same second.
 
 ### Check after upgrading
 
@@ -50,6 +72,24 @@ Apache, still form based.
 - Cache paths refused data source names containing an underscore.
 - The Examples/Auth reader needed classes das3py no longer has.
 - CDF is the NASA *Common* Data Format.
+- A data request whose reader failed, or sent nothing, got two replies run
+  together.  Browsers now get one page in the site style, das clients get
+  one stream holding an exception packet: `ServerError` for a failure,
+  `NoDataInInterval` for a reader that exited cleanly without output.
+- What reader programs write to standard error, and the command lines,
+  are no longer part of error replies.  They are in the activity log, and
+  the reply gives the reference to look for there.  What a reader writes
+  to standard output, its own error packets included, still goes to the
+  client as it is.
+- A failure after CSV, CDF or other non-das output has begun no longer
+  adds das packets to the end of it.
+- `dasflex_mkroot` could not create a new server root.
+- URLs the server makes for itself left out the port for https on a port
+  other than 443.
+- The activity log viewer showed request text without escaping it.
+- Example buttons on the download forms showed the end time of the example
+  in place of its label.  The label is fixed when a source is imported, so
+  run `dasflex_cadd` again on sources that have labeled examples.
 
 ### Pages
 
@@ -60,7 +100,9 @@ Apache, still form based.
   code names, `SERVER_URI` makes it use catalog names.
 - `SITE_BANNER` puts a site's own image or html at the top of the front
   page.  `ICON_*` replaces the icons on the program cards.
-- New das3 dasFlex name plate in the sidebar.
+- New das3 dasFlex name plate in the sidebar and on the log viewer.
+- The front page names the formats the server knows, taken from the mime
+  file, so formats a site adds there are listed too.
 - Links to the style sheet and logos change when the files do, so a
   replaced file is not hidden by the one year cache lifetime.
 

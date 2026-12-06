@@ -4,6 +4,9 @@ include src/dasflex/root/etc/das2peers.ini.example.in
 include src/dasflex/root/etc/ReadMe-Passwords.txt.in
 include src/dasflex/root/etc/passwd.example
 include src/dasflex/root/etc/group.example
+include src/dasflex/root/wsgi/dasflex.wsgi
+include src/dasflex/root/wsgi/dasflex_log.wsgi
+include src/dasflex/root/wsgi/apache.conf.example.in
 include src/dasflex/root/Examples/_dirinfo_.dsdf
 include src/dasflex/root/Examples/UNLICENSE
 include src/dasflex/root/Examples/Auth/sine.py

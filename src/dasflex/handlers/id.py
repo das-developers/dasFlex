@@ -4,10 +4,12 @@ import glob
 import sys
 import mimetypes
 
+from dasflex.webutil import webio
+
 ##############################################################################
 def pout(sOut):
-	sys.stdout.write(sOut)
-	sys.stdout.write('\r\n')
+	webio.pout(sOut)
+	webio.pout('\r\n')
 
 ##############################################################################
 def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
@@ -15,7 +17,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	interface
 	"""
 	
-	pout = sys.stdout.write
+	pout = U.webio.pout
 	
 	if 'SITE_TITLE' in dConf and len(dConf['SITE_TITLE'].strip()) > 0:
 		pout('Access-Control-Allow-Origin: *\r\n')

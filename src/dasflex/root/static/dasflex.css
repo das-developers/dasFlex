@@ -94,7 +94,6 @@ div.hdr_center h1 {
 }
 
 div.hdr_right { flex: none; }
-div.hdr_right img { display: block; width: 56px; height: 56px; }
 
 /* 3. Page frame *********************************************************** */
 
@@ -129,9 +128,8 @@ div.nav > hr:first-child { display: none; }
 
 div.nav img { margin-top: 0.5rem; }
 
-/* The das3 dasFlex name plate at the foot of the sidebar.  It is a wide
- * image, so it is sized by width: all the room there is, but not more than
- * its natural size would look sharp at.
+/* The das3 dasFlex name plate, at the foot of the sidebar and at the right
+ * of the title bar.  It is a wide image, so it is sized by width.
  *
  * The link holds two images of the same size, the blue plate and a gold
  * one.  The gold one is lifted out of the normal layout ("absolute") and
@@ -139,26 +137,31 @@ div.nav img { margin-top: 0.5rem; }
  * top of the blue one, and it starts out fully transparent.  Under the
  * mouse, or when reached with the Tab key, it fades in.  Both images are
  * loaded with the page, so there is no flash while the second one arrives. */
-div.nav a.lockup {
+a.lockup {
 	display: block;
 	position: relative;        /* the corner pins below measure from here */
-	max-width: 15rem;
-	margin-top: 0.5rem;
 }
-div.nav a.lockup img {
+a.lockup img {
 	display: block;
 	width: 100%;
 	height: auto;
 	margin: 0;
 }
-div.nav a.lockup img.hover {
+a.lockup img.hover {
 	position: absolute;
 	inset: 0;
 	opacity: 0;
 	transition: opacity 0.25s;
 }
-div.nav a.lockup:hover img.hover,
-div.nav a.lockup:focus-visible img.hover { opacity: 1; }
+a.lockup:hover img.hover,
+a.lockup:focus-visible img.hover { opacity: 1; }
+
+/* In the sidebar: all the room there is, but not more than its natural
+ * size would look sharp at. */
+div.nav a.lockup { max-width: 15rem; margin-top: 0.5rem; }
+
+/* In the title bar: about as tall as the site logo on the other side */
+div.hdr_right a.lockup { width: 11.5rem; }
 
 div.nav a:link, div.nav a:visited {
 	color: var(--text);
@@ -265,6 +268,19 @@ div.article h2.center {
 }
 
 div.article p.lead { margin-top: 1.25rem; font-size: 1.1rem; color: var(--muted); }
+
+/* The line on the front page naming the formats the server knows.  Each
+ * name is an <abbr>, the element for a short form whose long form shows
+ * when the mouse rests on it.  Here the long form is the MIME types. */
+div.article p.formats { color: var(--muted); }
+div.article p.formats abbr {
+	color: var(--text);
+	font-family: ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace;
+	font-size: 0.95em;
+	text-decoration: underline dotted var(--muted);
+	text-underline-offset: 0.2em;
+	cursor: help;
+}
 
 div.article div.center { text-align: center; }
 

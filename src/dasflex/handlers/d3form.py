@@ -19,12 +19,15 @@ The handler assumes that:
 import os
 import sys
 import json
+import html
 import traceback
 from io import StringIO
 from urllib.parse import quote_plus
 
 from os.path import join as pjoin
 from os.path import basename as bname
+
+from dasflex.webutil import webio
 
 # ########################################################################## #
 # Placeholder for the Formats module #
@@ -51,8 +54,8 @@ from os.path import basename as bname
 
 ##############################################################################
 def pout(sOut):
-	sys.stdout.write(sOut)
-	sys.stdout.write('\n')
+	webio.pout(sOut)
+	webio.pout('\n')
 
 def sout(fOut, sOut):
 	"""Write to a file-like object"""
@@ -1408,7 +1411,8 @@ def prnHttpSource(U, fLog, dConf, dSrc, fOut):
 			lTmpUrl = _translateSettings(fLog, dSrc, dExample['settings'])
 			if lTmpUrl:
 				if iTmp > 1: sout(fOut, '&nbsp;')
-				sTmpTxt = sTmpTxt.replace(' ', '&nbsp;')
+				# Labels come from the DSDF as plain text, an '&' is just an '&'
+				sTmpTxt = html.escape(sTmpTxt).replace(' ', '&nbsp;')
 				sout(fOut, '<a class="attn" href="%s">%s</a>'%(
 					lTmpUrl[0], sTmpTxt
 				))
@@ -1927,7 +1931,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	#loadFormats(dConf)
 
 	# Find the corresponding json object and load it
-	sPathInfo = os.getenv("PATH_INFO")
+	sPathInfo = webio.env().get("PATH_INFO")
 	if not sPathInfo.startswith('/source/'):
 		return U.webio.serverError(fLog, "PATH_INFO did not start with /source/")
 
@@ -1995,7 +1999,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	# ...okay should output something 
 	sScriptUrl = U.webio.getScriptUrl(dConf)
 
-	sys.stdout.write('Content-Type: text/html; charset=utf-8\r\n\r\n')
+	webio.pout('Content-Type: text/html; charset=utf-8\r\n\r\n')
 	
 	dReplace = {"script":sScriptUrl}
 

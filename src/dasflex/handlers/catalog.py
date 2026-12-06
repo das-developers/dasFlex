@@ -16,7 +16,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 		U.webio.serverError(fLog, u"DATASRC_ROOT not set in %s"%dConf['__file__'])
 		return 17
 	
-	sUrlPath = os.getenv("PATH_INFO")
+	sUrlPath = U.webio.env().get("PATH_INFO")
 	if not sUrlPath or len(sUrlPath) == 0:
 		sUrlPath = "/das2list.txt"
 	

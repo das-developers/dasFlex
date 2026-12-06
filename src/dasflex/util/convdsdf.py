@@ -901,7 +901,10 @@ def _mergeExamples(dOut, dProps, sBaseUrl, fLog):
 		dQuery = {}
 		dExample = {"settings":dQuery}
 			
-		lTmp = [s.strip() for s in dProps['exampleRange'][sNum].split('|')]
+		# The value is 'BEGIN to END [UTC] [| LABEL]'.  Hold on to the label
+		# part here, the range part is split again below.
+		lTmp = [s.strip() for s in dProps['exampleRange'][sNum].split('|', 1)]
+		sLabel = lTmp[1] if len(lTmp) > 1 else ''
 
 		lTmp = [s.strip() for s in lTmp[0].split('to')]
 		
@@ -921,8 +924,8 @@ def _mergeExamples(dOut, dProps, sBaseUrl, fLog):
 			dtEnd = das3.DasTime(sEnd)
 			dQuery["coords/time/props/res"] = (dtEnd - dtBeg) / 2000.0
 
-		if len(lTmp) > 1:
-			dExample['label'] = lTmp[1]
+		if sLabel:
+			dExample['label'] = sLabel
 		else:
 			if sNum in lInterval:
 				dExample['label'] = "Example %s - %s to %s @ %s s"%(

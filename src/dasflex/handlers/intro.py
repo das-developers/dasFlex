@@ -192,6 +192,67 @@ def _siteBanner(dConf, sScriptUrl):
 
 
 ##############################################################################
+def _mimeTypes(dNode, lOut):
+	"""Collect every 'mime' value at or under a node of the mime file, in
+	the order they appear and without repeats."""
+	if not isinstance(dNode, dict):
+		return lOut
+	sMime = dNode.get('mime')
+	if isinstance(sMime, str) and (sMime not in lOut):
+		lOut.append(sMime)
+	for sSub in ('version', 'variant'):
+		if isinstance(dNode.get(sSub), dict):
+			for sKey in dNode[sSub]:
+				_mimeTypes(dNode[sSub][sKey], lOut)
+	return lOut
+
+def _formatLine(U, dConf, fLog):
+	"""One line naming the stream formats this server knows, for example:
+
+	   das (1.0, 1.1, 2, 3); qstream; json; xml; csv; png; cdf
+
+	The names are the top level entries of the server's mime file
+	(MIME_FILE in the config), which is where a site adds its own, so they
+	show up here without a code change.  Resting the mouse on a name lists
+	its MIME types.
+
+	This is what the server has a name for, which is not quite what it can
+	deliver: that depends on which readers and converter programs each
+	data source has.  Listing only formats some source really produces
+	would take reading the whole catalog, a job for a background task.
+
+	:returns: html, empty if the mime file can't be read
+	"""
+	try:
+		dMime = U.mime.load(dConf)
+	except Exception as e:
+		fLog.write("   WARNING: No format list on the front page: %s"%e)
+		return ''
+
+	lItems = []
+	for sType in dMime:
+		dType = dMime[sType]
+		if not isinstance(dType, dict):
+			continue
+		sText = sType
+		if isinstance(dType.get('version'), dict) and len(dType['version']) > 0:
+			sText += ' (%s)'%', '.join(dType['version'].keys())
+
+		sTip = dType.get('title', '')
+		lMime = _mimeTypes(dType, [])
+		if lMime:
+			sTip = "%s: %s"%(sTip, ', '.join(lMime)) if sTip else ', '.join(lMime)
+
+		lItems.append('<abbr title="%s">%s</abbr>'%(
+			html.escape(sTip, quote=True), html.escape(sText)
+		))
+
+	if not lItems:
+		return ''
+
+	return '<p class="formats">Formats this server knows: %s</p>\n'%'; '.join(lItems)
+
+##############################################################################
 def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	"""The front page: where to start, and the programs that read this server
 
@@ -226,7 +287,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	# The page helpers in U.page write text through sys.stdout, so this page
 	# must too.  U.webio.pout() writes bytes underneath that text layer, and
 	# mixing the two in one response puts the pieces out of order.
-	pout = sys.stdout.write
+	pout = U.webio.pout
 
 	sScriptUrl = U.webio.getScriptUrl()
 
@@ -252,9 +313,11 @@ Pick a data source from the <b>Data Sources</b> list to get its download
 form.  To plot or process data without saving files first, use one of the
 programs below; each can read this server directly.
 </p>
-
-<h2>Programs that read this server</h2>
 """%sSite)
+
+	pout(_formatLine(U, dConf, fLog))
+
+	pout('<h2>Programs that read this server</h2>\n')
 
 	# Which data source the samples name.  SAMPLE_SOURCE is a path in this
 	# server's catalog; older config files only have SAMPLE_DSDF, the das2

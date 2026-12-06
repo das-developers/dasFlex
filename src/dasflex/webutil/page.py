@@ -10,11 +10,11 @@ from . import webio
 
 ##############################################################################
 def pout(sOut):
-	sys.stdout.write(sOut)
-	sys.stdout.write('\r\n')
+	webio.pout(sOut)
+	webio.pout('\r\n')
 
 # ########################################################################## #
-def staticUrl(dConf, sFile):
+def staticUrl(dConf, sFile, sBaseUrl=None):
 	"""The address of a file in the static directory, stamped with the time
 	the file last changed.
 
@@ -22,8 +22,12 @@ def staticUrl(dConf, sFile):
 	one will not ask for it again.  Putting the file's change time in the
 	link makes an edited file a new URL, which is fetched.  Use this for
 	anything a site is likely to replace: the style sheet, logos.
+
+	:param sBaseUrl: the main server's URL, for pages that are not served
+	   from it (the log viewer).  By default the URL of the running script.
 	"""
-	sUrl = "%s/static/%s"%(webio.getScriptUrl(), sFile)
+	if sBaseUrl is None: sBaseUrl = webio.getScriptUrl()
+	sUrl = "%s/static/%s"%(sBaseUrl, sFile)
 	try:
 		sUrl += "?v=%d"%int(os.path.getmtime(pjoin(dConf['RESOURCE_PATH'], sFile)))
 	except (OSError, KeyError):
@@ -61,7 +65,7 @@ def header(dConf, fLog, sTitle=None):
 		the div will contain 3 sub divs: hdr_left, hdr_center, hdr_right
 	"""
 	
-	dReplace = {'script':webio.getScriptUrl()}
+	dReplace = {'script':webio.getScriptUrl(), 'lockup':lockup(dConf)}
 	
 	if sTitle:
 		dReplace['SITE_TITLE'] = sTitle
@@ -90,9 +94,7 @@ def header(dConf, fLog, sTitle=None):
 	<h1>%(SITE_TITLE)s</h1>
 	</div>
 	<div class="hdr_right">
-		<a href="https://das2.org">
-		<img src="%(script)s/static/dasflex_rv.png" alt="das3 dasFlex" width="64" height="64">
-		</a>
+%(lockup)s
 	</div>
 </div>
 '''%dReplace)
@@ -286,7 +288,7 @@ catalog with <tt>dasflex_cupdate</tt>.</p>"""
 		# (lvl0, lvl1, ...) and the style sheet turns that into indentation,
 		# so the markup carries no spacing of its own.  The entry for the
 		# page being shown is marked so it can be highlighted.
-		sHere = "%s%s"%(sScriptUrl, os.getenv('PATH_INFO') or '')
+		sHere = "%s%s"%(sScriptUrl, webio.env().get('PATH_INFO') or '')
 		pout('<ul class="navtree">')
 		for (sName, nIndent, sUrl) in lItems:
 			sClass = "lvl%d"%min(nIndent, 5)
@@ -314,14 +316,25 @@ catalog with <tt>dasflex_cupdate</tt>.</p>"""
 	# info link.  Two copies of the plate are written, blue and gold, one on
 	# top of the other; the style sheet shows the gold one under the mouse.
 	if bAddExtra:
-		pout('''<hr>
-<a class="lockup" href="https://das2.org">
-<img src="%s" alt="das3 dasFlex">
-<img class="hover" src="%s" alt="">
-</a>'''%(staticUrl(dConf, 'dasflex_lockup.png'),
-		staticUrl(dConf, 'dasflex_lockup_gold.png')))
+		pout('<hr>\n' + lockup(dConf))
 
 	pout('</div>')
+
+# ########################################################################## #
+
+def lockup(dConf, sBaseUrl=None):
+	"""The das3 dasFlex name plate as a link to das2.org.
+
+	Two copies of the plate are written, blue and gold, one on top of the
+	other; the style sheet shows the gold one under the mouse.
+
+	:returns: the html as a string
+	"""
+	return '''<a class="lockup" href="https://das2.org">
+<img src="%s" alt="das3 dasFlex">
+<img class="hover" src="%s" alt="">
+</a>'''%(staticUrl(dConf, 'dasflex_lockup.png', sBaseUrl),
+		staticUrl(dConf, 'dasflex_lockup_gold.png', sBaseUrl))
 
 # ########################################################################## #
 
@@ -377,4 +390,4 @@ def footer(dConf, fLog):
   <div>More information about das2 can be found at:
   <a href="https://das2.org/">https://das2.org/</a>.</div>
   <div>%s</div>
-</div>'''%os.getenv('SERVER_SIGNATURE'))
+</div>'''%webio.env().get('SERVER_SIGNATURE'))

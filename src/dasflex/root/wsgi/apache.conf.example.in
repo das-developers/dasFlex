@@ -1,0 +1,82 @@
+# Apache configuration for dasFlex under mod_wsgi
+#
+# Copy this file into Apache's configuration directory and adjust it:
+#
+#    /etc/httpd/conf.d/dasflex.conf            Rocky, RHEL, Fedora
+#    /etc/apache2/conf-available/dasflex.conf  Debian, Ubuntu (then a2enconf)
+#
+# If your site uses <VirtualHost> sections, the WSGIDaemonProcess line can
+# stay outside of them and the rest goes inside the one that serves data.
+#
+# mod_wsgi has to be built for the same python version as the one in
+#
+#    %(PY_HOME)s
+#
+# Distribution packages are named for the version they are built for, for
+# example python3.12-mod_wsgi.  Apache can only load one of them.
+
+# ---------------------------------------------------------------------------
+# The pool of server processes
+#
+# processes  How many requests can be answered at the same moment.  A data
+#            download holds a process until it is finished, so this is the
+#            limit on simultaneous downloads.  Others wait in line.  Each
+#            process uses roughly 40 to 60 MB of memory.
+#
+# threads    Must be 1.  The default is 15 and dasFlex has not been made
+#            safe for more than one request at a time in a process.
+#
+# maximum-requests   Replace a process after it has answered this many
+#            requests.  Cheap insurance against slowly growing memory use.
+#
+# Do NOT set request-timeout.  It ends requests that run longer than the
+# time given, and large downloads legitimately run for many minutes.
+
+WSGIDaemonProcess dasflex processes=16 threads=1 \
+   python-home=%(PY_HOME)s \
+   maximum-requests=5000 display-name=dasflex
+
+# Load dasFlex when each process starts, instead of making the first
+# request to each process wait for it.
+WSGIImportScript %(WSGI_DIR)s/dasflex.wsgi process-group=dasflex application-group=%%{GLOBAL}
+
+# ---------------------------------------------------------------------------
+# The URLs.  Change /das/server and /das/log to suit your site, and set
+# SERVER_URL and VIEW_LOG_URL in dasflex.conf to match.
+
+WSGIScriptAlias /das/server %(WSGI_DIR)s/dasflex.wsgi
+WSGIScriptAlias /das/log    %(WSGI_DIR)s/dasflex_log.wsgi
+
+<Directory %(WSGI_DIR)s>
+   Require all granted
+</Directory>
+
+<Location /das/server>
+   WSGIProcessGroup dasflex
+
+   # Run in python's main interpreter.  numpy, which das3 is built on, does
+   # not work in the sub-interpreters mod_wsgi uses by default.
+   WSGIApplicationGroup %%{GLOBAL}
+
+   # Apache keeps the Authorization header to itself unless told otherwise.
+   # Without this no password protected data source can be read.
+   WSGIPassAuthorization On
+
+   SetEnv DASFLEX_CONFIG %(ETC_DIR)s/dasflex.conf
+</Location>
+
+# The activity log viewer.  Users see the record of their own requests.
+# Which addresses may look at the requests of others is VIEW_LOG_ALLOW in
+# dasflex.conf.  To close the viewer to the outside altogether add a line
+# such as:  Require ip 192.168.0.0/16
+<Location /das/log>
+   WSGIProcessGroup dasflex
+   WSGIApplicationGroup %%{GLOBAL}
+   SetEnv DASFLEX_CONFIG %(ETC_DIR)s/dasflex.conf
+</Location>
+
+# After changing dasFlex's python code (an upgrade) restart the pool with
+#
+#    systemctl restart httpd
+#
+# Edits to dasflex.conf and to the data source catalog need no restart.
