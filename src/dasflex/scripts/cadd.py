@@ -77,31 +77,14 @@ def getConf(sConfPath):
 			
 		return None
 
-	fIn = open(sConfPath, 'r')
-	
-	dConf = {}
-	nLine = 0
-	for sLine in fIn:
-		nLine += 1
-		iComment = sLine.find('#')
-		if iComment > -1:
-			sLine = sLine[:iComment]
-	
-		sLine = sLine.strip()
-		if len(sLine) == 0:
-			continue
-		
-		iEquals = sLine.find('=')
-		if iEquals < 1 or iEquals > len(sLine) - 2:
-			preLoadError(u"Error in %s line %d"%(sConfPath, nLine))
-			fIn.close()
-			return None
-		
-		sKey = sLine[:iEquals].strip()
-		sVal = sLine[iEquals + 1:].strip(' \t\v\r\n\'"')
-		dConf[sKey] = sVal
-	
-	fIn.close()
+	# The same parser the server uses, so both read the same values
+	from dasflex import conf
+	try:
+		with open(sConfPath, 'r', encoding='utf-8') as fIn:
+			dConf = conf.parseLines(fIn, sConfPath)
+	except ValueError as e:
+		perr(u"%s\n"%str(e))
+		return None
 	
 	# As a final step, inclued a reference to the config file itself
 	dConf['__file__'] = sConfPath
@@ -156,18 +139,57 @@ def importUtil(dConf):
 		mTmp = __import__('dasflex', globals(), locals(), ['util'], 0)
 	except ImportError as e:
 		perr("importing module 'dasflex' using %s\r\n: %s\n"%(
-			str(e), opts.sConfig))
+			str(e), dConf['__file__']))
 		return False
 	try:
 		U = mTmp.util
 	except AttributeError:
-		perr("Server definition: %s"%opts.sConfig)
+		perr("Server definition: %s"%dConf['__file__'])
 		perr('No module named dasflex.util under %s\n'%dConf['MODULE_PATH'])
 		return False
 
 	return True
 
 # ########################################################################## #
+
+def flushQueue(fLog, dConf, sCatRoot, sLocalId):
+	"""Drop cache build requests that are still waiting for a source which
+	has just been written into the server's catalog.
+
+	A request on the work queue says which source, time range and
+	resolution to build, and the work daemon looks up everything else when
+	it gets to it.  If the definition changed in between, a waiting request
+	may ask for a resolution the source no longer has, or build files where
+	the server no longer looks.  Anything still wanted is asked for again
+	by the next query that finds it missing.
+
+	Not being able to reach the queue is no reason to fail an import.
+	"""
+	if os.path.abspath(sCatRoot) != os.path.abspath(dConf.get('DATASRC_ROOT', '')):
+		return     # a trial run into some other directory (-o)
+	if 'WORK_QUEUE_BROKER' not in dConf:
+		return     # no background work on this server
+
+	from dasflex.tasks import queue as Q
+	from dasflex import errors as E
+
+	class Quiet(object):       # "no redis here" is not worth a line per source
+		def write(self, s): pass
+
+	broker = Q.getBroker(Quiet(), dConf, 1.0)
+	if broker is None:
+		return
+	sId = sLocalId.strip('/').lower()
+	try:
+		n = Q.flush(Quiet(), broker,
+			lambda d: str(d.get('source', '')).strip('/').lower() == sId)
+		if n > 0:
+			fLog.write("Work queue: %d waiting request(s) for %s removed"%(n, sId))
+	except E.DasError as e:
+		fLog.write("WARNING: work queue not flushed for %s: %s"%(sId, str(e)))
+	finally:
+		broker.disconnect()
+
 
 def makeSrcSet(fLog, dConf, sCatRoot, sInRoot, sPath, bSocket, sLocalId = None):
 	"""
@@ -273,6 +295,8 @@ def makeSrcSet(fLog, dConf, sCatRoot, sInRoot, sPath, bSocket, sLocalId = None):
 		U.catalog.makeSrcSet(fLog, dConf, sLocalId, lOutput, lOutput[-1])
 	
 		perr("Source Def: %s"%("\n            ".join(lOutput)))
+
+		flushQueue(fLog, dConf, sCatRoot, sLocalId)
 
 		#sys.exit(117)
 

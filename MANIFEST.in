@@ -1,6 +1,7 @@
 include src/dasflex/root/etc/dasflex.conf.example.in
 include src/dasflex/root/etc/mime.json.example
 include src/dasflex/root/etc/das2peers.ini.example.in
+include src/dasflex/root/etc/dasflex_workd.service.example.in
 include src/dasflex/root/etc/ReadMe-Passwords.txt.in
 include src/dasflex/root/etc/passwd.example
 include src/dasflex/root/etc/group.example
@@ -19,6 +20,8 @@ include src/dasflex/root/Examples/Random/reader.py
 include src/dasflex/root/Examples/Random.dsdf.in
 include src/dasflex/root/Examples/Model/reader.py
 include src/dasflex/root/Examples/Model.dsdf.in
+include src/dasflex/root/Examples/Chirp/reader.py
+include src/dasflex/root/Examples/Chirp.dsdf.in
 include src/dasflex/root/Examples/Spectra/reader.sh.in
 include src/dasflex/root/Examples/Spectra.dsdf.in
 include src/dasflex/root/Examples/Waveform/reader.py

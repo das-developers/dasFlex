@@ -43,6 +43,7 @@ import traceback
 from io import StringIO        # handles unicode strings
 
 from dasflex import webutil as U
+from dasflex import conf
 
 ##############################################################################
 # Browser identification for errors in the server setup, where the reader is
@@ -211,33 +212,12 @@ or run:
 """%(sConfPath, sGuessRoot)
 			)
 
-	# Yes, the Das2 server config files can contain unicode characters
-	fIn = open(sConfPath, encoding='utf-8')
-	
-	dConf = {}
-	nLine = 0
-	for sLine in fIn:
-		nLine += 1
-		iComment = sLine.find('#')
-		if iComment > -1:
-			sLine = sLine[:iComment]
-	
-		sLine = sLine.strip()
-		if len(sLine) == 0:
-			continue
-		
-		iEquals = sLine.find('=')
-		if iEquals < 1 or iEquals > len(sLine) - 2:
-			fIn.close()
-			raise ConfError("Error in %s line %d"%(sConfPath, nLine))
-		
-		sKey = sLine[:iEquals].strip()
-		sVal = sLine[iEquals + 1:].strip(' \t\v\r\n\'"')
-		dConf[sKey] = sVal
-	
-	
-	fIn.close()
-	
+	try:
+		with open(sConfPath, encoding='utf-8') as fIn:
+			dConf = conf.parseLines(fIn, sConfPath)
+	except ValueError as e:
+		raise ConfError(str(e))
+
 	# As finial steps, inclued a reference to the config file itself
 	dConf['__file__'] = sConfPath
 
@@ -403,6 +383,9 @@ def _handle(req):
 	else:
 		fLog = U.webio.DasLogFile()
 	req.fLog = fLog   # closed when the request ends
+
+	# Same as the paths above, part of the environment readers start with
+	U.misc.envTmpDir(dConf, fLog)
 
 	#for sKey in list(dConf.keys()):
 	#	fLog.write("%s = %s"%(sKey, dConf[sKey]))	

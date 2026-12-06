@@ -1,0 +1,45 @@
+# systemd unit for dasflex_workd, the program that builds cache blocks in
+# the background for a dasFlex server.
+#
+# To use it:
+#
+#   1. Set User and Group below to the account that owns the cache
+#      directory (CACHE_ROOT in dasflex.conf).  Not root.  Not the web
+#      server account either: the web server only needs to READ the cache,
+#      and a server that can not write there can not be tricked into it.
+#
+#   2. sudo cp dasflex_workd.service.example /etc/systemd/system/dasflex_workd.service
+#      sudo systemctl daemon-reload
+#      sudo systemctl enable --now dasflex_workd
+#
+#   3. Watch it work:   journalctl -u dasflex_workd -f
+#
+# Restart it after editing dasflex.conf or upgrading dasFlex, it reads both
+# only when it starts:   sudo systemctl restart dasflex_workd
+
+[Unit]
+Description=dasFlex work daemon (builds cache blocks)
+# The work queue is kept in redis.  If redis runs on this machine start it
+# first; the daemon also waits and retries by itself if redis is not up.
+After=network.target redis.service
+Wants=redis.service
+
+[Service]
+Type=simple
+User=CHANGE_ME
+Group=CHANGE_ME
+
+# -n is how many cache builds run at the same time.  Each one runs a
+# reader, so size it to what the disks and the data servers can take.
+ExecStart=%(PY_HOME)s/bin/dasflex_workd -c %(ETC_DIR)s/dasflex.conf -n 4
+
+# On stop the daemon gives up the block it is building, puts the request
+# back on the queue and ends, normally within a few seconds.
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -52,31 +52,14 @@ def getConf(sConfPath):
 			
 		return None
 
-	fIn = open(sConfPath, 'r')
-	
-	dConf = {}
-	nLine = 0
-	for sLine in fIn:
-		nLine += 1
-		iComment = sLine.find('#')
-		if iComment > -1:
-			sLine = sLine[:iComment]
-	
-		sLine = sLine.strip()
-		if len(sLine) == 0:
-			continue
-		
-		iEquals = sLine.find('=')
-		if iEquals < 1 or iEquals > len(sLine) - 2:
-			preLoadError(u"Error in %s line %d"%(sConfPath, nLine))
-			fIn.close()
-			return None
-		
-		sKey = sLine[:iEquals].strip()
-		sVal = sLine[iEquals + 1:].strip(' \t\v\r\n\'"')
-		dConf[sKey] = sVal
-	
-	fIn.close()
+	# The same parser the server uses, so both read the same values
+	from dasflex import conf
+	try:
+		with open(sConfPath, 'r', encoding='utf-8') as fIn:
+			dConf = conf.parseLines(fIn, sConfPath)
+	except ValueError as e:
+		perr(u"%s\n"%str(e))
+		return None
 	
 	# As a final step, inclued a reference to the config file itself
 	dConf['__file__'] = sConfPath

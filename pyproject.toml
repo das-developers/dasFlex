@@ -23,6 +23,7 @@ dasflex_cadd     = "dasflex.scripts.cadd:main"
 dasflex_das2test = "dasflex.scripts.das2test:main"
 dasflex_mkroot   = "dasflex.scripts.mkroot:main"
 dasflex_queue    = "dasflex.scripts.queue:main"
+dasflex_workd    = "dasflex.scripts.workd:main"
 
 [build-system]
 requires = [ "setuptools", "wheel" ]

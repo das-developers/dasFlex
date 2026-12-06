@@ -1,0 +1,50 @@
+; This is a DSDF file.  It can be read by the source importer dasflex_cadd,
+; to generate data source definitions for various APIs.
+;
+; To create the internal and external source definitions from this file run:
+;
+;    export PYTHONPATH=%(PY_PATH)s
+;   %(DASFLEX_BIN)s/dasflex_cadd -I -c CONFIG_FILE Chirp.dsdf
+;
+; This definition is for a reader that writes a das version 3 stream.  The
+; one line that says so is:
+;
+;    das3Stream = 1
+;
+; (a reader that writes das version 2 streams has  das2Stream = 1  instead.)
+; From that line the importer works out the rest:
+;
+;   * queries that ask for a time resolution are averaged by das3_bin_avgsec
+;   * the stream can be sent as binary or as text (das3_text)
+;   * CSV and CDF output are offered, as for das2 sources
+;   * the cache levels below are built and read as das3 files
+;
+; The data are made up by the reader, no files are needed.  See the comments
+; in Chirp/reader.py, which is meant to be copied from.
+
+; Required Items
+localId = 'Examples/Chirp'
+description = 'A rising tone, an example of a das3 stream (made up data)'
+reader = 'env PYTHONPATH=%(PY_PATH)s %(PY_INTERPRETER)s %(INST_DIR)s/Chirp/reader.py'
+das3Stream = 1
+techContact = 'Your Name <your.name@yourplace.edu>'
+
+; Optional Items
+summary = 'A spectrogram with a tone that climbs through the band every '+$
+          'ten minutes, and the frequency of that tone as a second '+$
+          'dataset.  One record every ten seconds.  The same time range '+$
+          'always gives the same values.'
+exampleRange_00 = '2026-01-01T00:00 to 2026-01-01T02:00 | Two hours at full resolution'
+exampleRange_01 = '2026-01-01 to 2026-01-03 | Two days, a good range for one minute averages'
+
+; Cache levels.  Each line is  RESOLUTION | BLOCK SIZE.  The server keeps
+; one file for each block of time at each resolution, and answers a query
+; from those files when all the blocks it needs are there.  When some are
+; missing the reader is run as usual and the missing blocks are queued for
+; the work daemon (dasflex_workd) to build.
+;
+; Pick resolutions that divide a day evenly, so that averaging bins fall in
+; the same places in every block.
+cacheLevel_00 = 'intrinsic | hourly'
+cacheLevel_10 = '60 s | daily'
+cacheLevel_20 = '600 s | monthly'

@@ -532,7 +532,7 @@ input[type="text"][size="16"] { width: 15rem; }
 
 /* A colored edge marks boxes that must be filled in */
 /* (not the file picker, whose button the browser draws) */
-input[required]:not([type="file"]) { border-left: 3px solid var(--blue); }
+input[required]:not([type="file"]) { border-left: 3px solid var(--gold); }
 
 input:focus, select:focus {
 	outline: none;

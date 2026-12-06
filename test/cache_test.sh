@@ -1,55 +1,179 @@
 #!/bin/bash
-# End-to-end spot check of the cache pipeline against the test server
-# root: push a semantic task for the builtin spectra example through
-# dasflex_queue, drain it with the cache worker, then das_verify the
-# block that lands on disk.
+# End to end check of the stream cache against the test server root, with
+# the installed programs:
 #
-# Needs a reachable redis broker.  When there is none this script
-# prints SKIP and exits 0 on purpose: offline builds must stay green,
-# only a broken pipeline may turn the target red.
+#   1. a query finds no cache blocks, is answered by the reader, and leaves
+#      a build request on the work queue
+#   2. dasflex_workd builds the blocks
+#   3. the same query is now answered from the cache, with the same records
+#
+# for a das3 source (Examples/Chirp) and a das2 source (Examples/Spectra),
+# followed by two checks of the queue itself: importing a source again
+# removes its waiting requests, and a daemon that is stopped part way gives
+# its request back and the next run finishes it.
+#
+# Needs a redis server, the one named by WORK_QUEUE_CONN in the test
+# server's config.  Without one this prints SKIP and exits 0 on purpose: a
+# build on a machine with no redis is not a broken build.
+#
+# Run from the project root:   test/cache_test.sh
 
 cd "$(dirname "$0")/.." || exit 1
 
-CONF=test_srv/etc/dasflex.conf
-QUEUE=test_srv/bin/dasflex_queue
-PY=test_srv/bin/python
+ROOT=$PWD/test_srv
+CONF=$ROOT/etc/dasflex.conf
+BIN=$ROOT/bin
+OUT=$PWD/test_data/cache_test
 
 if [ ! -f "$CONF" ]; then
 	echo "cache_test: FAIL ($CONF missing, run 'make test_srv' first)"
 	exit 1
 fi
 
-# The broker the server root is configured for, not a hardcoded one
+# The redis the server root is set up for, not one written in here
 SCONN=$(sed -n 's/^[ \t]*WORK_QUEUE_CONN[ \t]*=[ \t]*//p' "$CONF" \
 	| tr -d '"' | head -1)
 SCONN=${SCONN:-localhost:6379:0}
+QUEUE="$BIN/dasflex_queue --conn $SCONN"
 
-if ! "$QUEUE" --conn "$SCONN" active > /dev/null 2>&1 ; then
-	echo "cache_test: SKIP (no redis broker at $SCONN)"
+if ! $QUEUE active > /dev/null 2>&1 ; then
+	echo "cache_test: SKIP (no redis server at $SCONN)"
 	exit 0
 fi
 
-set -e
-
-echo "--- push a cache task (builtin spectra example, 1 s daily set) ---"
-"$QUEUE" --conn "$SCONN" push --source examples/spectra \
-	--min 1979-03-01T12:00:00 --max 1979-03-01T13:00:00 \
-	--res '1 s' --convention das2
-
-echo "--- drain the queue with the cache worker ---"
-"$PY" -m dasflex.tasks.cachetask -c "$CONF" --drain
-
-echo "--- verify the newest block ---"
-BLK=$(find test_srv/cache/data/examples/spectra -name '*.d2s' \
-	-newermt '-10 minutes' 2>/dev/null | head -1)
-if [ -z "$BLK" ]; then
-	echo "cache_test: FAIL (worker drained but no fresh block on disk)"
+CACHE=$(sed -n 's/^[ \t]*CACHE_ROOT[ \t]*=[ \t]*//p' "$CONF" | tr -d '"' | head -1)
+if [ -z "$CACHE" ]; then
+	echo "cache_test: FAIL (no CACHE_ROOT in $CONF)"
 	exit 1
 fi
-test_srv/bin/das_verify "$BLK"
 
-echo "--- task record must say done ---"
-LAST=$("$QUEUE" --conn "$SCONN" recent | head -1 | awk '{print $1}')
-"$QUEUE" --conn "$SCONN" status "$LAST"
+# Start from an empty cache for the two sources used here, or the first
+# query of a second run would be a hit.  Only these two directories, by
+# name, under the test server's own cache.
+for SRC in chirp spectra ; do
+	D="$CACHE/data/examples/$SRC"
+	if [ -d "$D" ]; then rm -r "$D" ; fi
+done
+mkdir -p "$OUT"
 
-echo "cache_test: PASS ($BLK)"
+nFail=0
+check(){   # check LABEL GOT EXPECTED
+	if [ "$2" = "$3" ]; then
+		echo "   ok    $1"
+	else
+		echo "   FAIL  $1: got '$2', expected '$3'"
+		nFail=$((nFail+1))
+	fi
+}
+
+# query NAME PATH KEY=VAL...   Reply body in $OUT/NAME, server log in NAME.log
+#
+# The server writes its activity log to standard error if it has no log
+# directory and to files in LOG_PATH if it has one.  Both are collected,
+# the second by taking the lines the query added.
+LOGDIR=$(sed -n 's/^[ \t]*LOG_PATH[ \t]*=[ \t]*//p' "$CONF" | tr -d '"' | head -1)
+logLines(){ cat "$LOGDIR"/*.log 2>/dev/null | wc -l ; }
+query(){
+	local NAME=$1; shift
+	local nBefore=$(logLines)
+	./test/cgi_main.sh "$@" > "$OUT/$NAME" 2> "$OUT/$NAME.log"
+	cat "$LOGDIR"/*.log 2>/dev/null | tail -n +$((nBefore+1)) >> "$OUT/$NAME.log"
+	"$BIN/python" test/cut_http_hdrs.py "$OUT/$NAME"
+}
+cacheLine(){ grep -o "CACHE: \(hit\|miss\|not used\)[^,]*" "$OUT/$1.log" | tail -1 ; }
+workd(){ "$BIN/dasflex_workd" -c "$CONF" "$@" 2>> "$OUT/workd.log" ; }
+: > "$OUT/workd.log"
+
+# How many block files of one source match a name pattern
+nBlocks(){ find "$CACHE/data/examples/$1" -name "$2" 2>/dev/null | wc -l ; }
+
+# The time tag and values of every record of one dataset, as text, so that
+# a reply from the cache can be compared with one from the reader.
+records3(){ "$BIN/das3_text" -c < "$OUT/$1" 2>/dev/null | grep -a "^|Pd|$2|" | cut -d'|' -f5 ; }
+records2(){ "$BIN/das2_ascii" -s 3 < "$OUT/$1" 2>/dev/null | grep -a '^:' | cut -c5- ; }
+
+echo "--- das3 source, one minute averages over two days ---"
+Q3="read.time.min=2026-01-01 read.time.max=2026-01-03 bin.time.max=60"
+query chirp_live.d3b /source/examples/chirp/flex $Q3
+check "first query is a cache miss" "$(cacheLine chirp_live.d3b)" "CACHE: miss"
+check "a build request is waiting" "$($QUEUE active | grep -c 'examples/chirp, 60 s')" 1
+
+workd -n 2 --drain
+check "the daemon ended normally" $? 0
+check "two daily blocks were built" \
+	"$(nBlocks chirp '*_bin-60s.d3b')" 2
+for BLK in $(find "$CACHE/data/examples/chirp" -name '*_bin-60s.d3b' 2>/dev/null) ; do
+	"$BIN/das_verify" "$BLK" > /dev/null 2>&1
+	check "block $(basename $BLK) is a valid stream" $? 0
+done
+
+query chirp_hit.d3b /source/examples/chirp/flex $Q3
+check "second query is a cache hit" "$(cacheLine chirp_hit.d3b)" "CACHE: hit"
+"$BIN/das_verify" "$OUT/chirp_hit.d3b" > /dev/null 2>&1
+check "the reply from the cache is a valid stream" $? 0
+check "spectra from the cache match the reader" \
+	"$(records3 chirp_hit.d3b 1 | md5sum)" "$(records3 chirp_live.d3b 1 | md5sum)"
+check "second dataset from the cache matches the reader" \
+	"$(records3 chirp_hit.d3b 2 | md5sum)" "$(records3 chirp_live.d3b 2 | md5sum)"
+check "2880 one minute records" "$(records3 chirp_hit.d3b 1 | wc -l)" 2880
+
+echo "--- converters run after the cache ---"
+query chirp_hit.d3t /source/examples/chirp/flex $Q3 format.serial=text
+check "text: cache hit" "$(cacheLine chirp_hit.d3t)" "CACHE: hit"
+check "text: starts as a das3 stream" "$(head -c 4 "$OUT/chirp_hit.d3t")" "|Sx|"
+query chirp_hit.csv /source/examples/chirp/flex $Q3 format.type=csv
+check "csv: cache hit" "$(cacheLine chirp_hit.csv)" "CACHE: hit"
+check "csv: has the data rows" "$(grep -c '^1;"data"\|^2026-' "$OUT/chirp_hit.csv" | awk '{print ($1 > 2000)}')" 1
+
+echo "--- das2 source through the das2 query form ---"
+Q2="server=dataset dataset=Examples/Spectra start_time=1979-03-01T12:26:11 end_time=1979-03-01T12:29:24 resolution=1"
+query spectra_live.d2s "" $Q2
+check "first query is a cache miss" "$(cacheLine spectra_live.d2s)" "CACHE: miss"
+workd -n 1 --drain
+query spectra_hit.d2s "" $Q2
+check "second query is a cache hit" "$(cacheLine spectra_hit.d2s)" "CACHE: hit"
+check "records from the cache match the reader" \
+	"$(records2 spectra_hit.d2s | md5sum)" "$(records2 spectra_live.d2s | md5sum)"
+
+echo "--- importing a source again removes its waiting requests ---"
+TASK=$($QUEUE push --source examples/chirp --min 2026-02-01 --max 2026-03-01 \
+	--res '600 s' --low 2>/dev/null | awk '{print $2}')
+check "pushed by hand" "$($QUEUE status $TASK | head -1 | awk '{print $3}')" "queued"
+"$BIN/dasflex_cadd" -I -c "$CONF" "$ROOT/dsdf/Examples/Chirp.dsdf" > "$OUT/cadd.log" 2>&1
+check "the import ran" $? 0
+check "its task is marked flushed" "$($QUEUE status $TASK | head -1 | awk '{print $3}')" "flushed"
+check "nothing is left waiting" "$($QUEUE active | grep -c 'examples/chirp')" 0
+
+echo "--- a daemon stopped part way gives its request back ---"
+TASK=$($QUEUE push --source examples/chirp --min 2026-03-01 --max 2026-03-06 \
+	--res intrinsic 2>/dev/null | awk '{print $2}')
+"$BIN/dasflex_workd" -c "$CONF" -n 1 2>> "$OUT/workd.log" &
+PID=$!
+# wait until it has built a few of the 120 hourly blocks
+for i in $(seq 1 100); do
+	[ "$(nBlocks chirp '2026-03-*_intrinsic.d3b')" -ge 5 ] && break
+	sleep 0.2
+done
+kill -TERM $PID
+wait $PID
+check "the daemon ended normally on SIGTERM" $? 0
+nPart=$(nBlocks chirp '2026-03-*_intrinsic.d3b')
+check "it had built some blocks, not all" "$([ $nPart -ge 5 ] && [ $nPart -lt 120 ] && echo yes)" "yes"
+check "the task is waiting again" "$($QUEUE status $TASK | head -1 | awk '{print $3}')" "queued"
+check "no temporary files were left" "$(nBlocks chirp '*.tmp')" 0
+
+workd -n 2 --drain
+check "the next run finished it" "$($QUEUE status $TASK | head -1 | awk '{print $3}')" "done"
+check "all 120 blocks are there" \
+	"$(nBlocks chirp '2026-03-*_intrinsic.d3b')" 120
+$QUEUE status $TASK | sed 's/^/   /'
+
+echo "--- the queue is clean ---"
+check "nothing queued or running" "$($QUEUE active)" "nothing queued or running"
+$QUEUE failed | sed 's/^/   /'
+
+if [ $nFail -ne 0 ]; then
+	echo "cache_test: FAIL ($nFail checks, replies and logs are in $OUT)"
+	exit 1
+fi
+echo "cache_test: PASS"

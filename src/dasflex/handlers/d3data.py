@@ -12,6 +12,7 @@ from urllib.parse import quote_plus as urlEnc
 from urllib.parse import unquote_plus as urlDec
 from urllib.parse import parse_qsl as queryDec
 
+from dasflex import conf
 from dasflex.webutil import webio
 
 U = None # Namespace placeholder for the webutil module
@@ -82,9 +83,10 @@ def _getInternal(fLog, dConf, sPathInfo):
 		return (None, None)
 
 	try:
-		with open(sInternal, 'r') as fIn:
-			fLog.write("   INFO: Loading %s"%sInternal)
-			dIntern = json.load(fIn)
+		# conf.loadJson and not json.load: these files may be edited by
+		# hand and are allowed // comments, which plain JSON is not.
+		fLog.write("   INFO: Loading %s"%sInternal)
+		dIntern = conf.loadJson(sInternal)
 	except Exception as e:
 		fLog.write("   ERROR: %s"%str(e))
 		sContact = ''
@@ -260,6 +262,94 @@ def _failReply(dConf, fLog, form, nRet, sStdErr, bHdrSent, sMimeType, sDasVer):
 
 
 # ########################################################################## #
+# ########################################################################## #
+# The stream cache
+#
+# A data source can keep its output on disk in blocks of time, at full
+# resolution and at reduced ones ("cacheLevel" lines in a DSDF).  A query
+# that every needed block exists for is answered by joining block files,
+# which is far quicker than running the reader.  Otherwise the reader runs
+# as if there were no cache, and the missing blocks are asked for through
+# the work queue, so the next query for that range is quick.
+#
+# There is no mixing of the two.  One absent block and the whole reply
+# comes from the reader.
+#
+# What this handler does here is small: ask the solver (webutil/cache.py)
+# where the blocks are, look whether they exist, and pick a command line.
+
+def _queueBuilds(fLog, dConf, sol):
+	"""Ask the work daemon to build the blocks a query found missing."""
+
+	# The example config says to comment this setting out to switch
+	# background work off.
+	if 'WORK_QUEUE_BROKER' not in dConf:
+		fLog.write("   CACHE: no work queue configured, nothing will be built")
+		return
+
+	broker = U.task.getBroker(fLog, dConf, 1.0)
+	if broker is None:
+		return     # getBroker has logged why
+
+	try:
+		for dReq in sol.missRequests():
+			dReq['requester'] = 'server'
+			sAddr = webio.env().get('REMOTE_ADDR')
+			if sAddr: dReq['rhost'] = sAddr
+			# The low priority queue.  Builds that an admin asked for by hand
+			# go first, a busy public server would otherwise hold them up for
+			# as long as people keep browsing uncached ranges.
+			U.task.pushRequest(fLog, dConf, broker, dReq, bLow=True)
+	finally:
+		broker.disconnect()
+
+
+def _fromCache(dConf, fLog, sPathInfo, dSrc, sConv, dParams, sLiveCmd):
+	"""Decide between the cache and the reader for one query.
+
+	:param sLiveCmd: the command line that runs the reader
+	:returns: the command line to run.  That is sLiveCmd unless every block
+	   the query needs is in the cache.
+
+	Nothing that goes wrong in here may cost the client its data.  The
+	cache is a shortcut; a broken cache setting, a redis that is down or a
+	fault in the solver gets a line in the log and the reader runs.
+	"""
+	if ('cache' not in dSrc) or ('CACHE_ROOT' not in dConf):
+		return sLiveCmd
+
+	try:
+		sLocalId = sPathInfo[len('/source/'):].rstrip('/').rsplit('/', 1)[0].lower()
+
+		# The solver needs to know which query parameters carry the time
+		# range and the resolution.  That is written in the public half of
+		# the source definition, next to the one already loaded.
+		sIface = "%s/root/%s/flex.json"%(dConf['DATASRC_ROOT'], sLocalId)
+		dIface = conf.loadJson(sIface)
+
+		sol = U.cache.solve(fLog, dConf, sLocalId, dSrc, dIface, dParams, sConv)
+		if not sol.cacheable:
+			return sLiveCmd
+
+		lMissing = sol.missing()
+		if len(lMissing) == 0:
+			sCmd = U.cache.readPipeline(fLog, dConf, sol, dParams)
+			fLog.write("   CACHE: hit, %d block(s) at resolution %s"%(
+				len(sol.lStarts), sol.dBlockSet['res'][0]))
+			return sCmd
+
+		fLog.write("   CACHE: miss, %d run(s) of blocks absent out of %d block(s), "
+			"reading live"%(len(lMissing), len(sol.lStarts)))
+		_queueBuilds(fLog, dConf, sol)
+
+	except Exception as e:
+		fLog.write("   CACHE: not used, %s: %s"%(type(e).__name__, str(e)))
+
+	return sLiveCmd
+
+
+# ########################################################################## #
+
 def handleReq(modUtil, sReqType, dConf, fLog, form, sPathInfo):
 	"""Run a command pipeline and stream the result as an http message body.
 	
@@ -384,6 +474,10 @@ def handleReq(modUtil, sReqType, dConf, fLog, form, sPathInfo):
 		(sMimeType, sContentDis, sOutFile) = _defaultName(
 			fLog, dConf, dParams, sLocalId, dTargOut
 		)
+
+	# Authorization was checked above, so a reply from the cache is held to
+	# the same access rules as one from the reader.
+	sCmd = _fromCache(dConf, fLog, sPathInfo, dSrc, sConv, dParams, sCmd)
 
 	fLog.write("   Exec Host: %s"%platform.node())
 	fLog.write("   Exec Cmd: %s"%sCmd)

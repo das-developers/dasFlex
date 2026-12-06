@@ -72,8 +72,47 @@ exampleRange_00 = '2024-01-01 to 2024-01-02 UTC'
 `localId` places the source in the tree visitors browse, here under
 MyMission, then Waves.  `exampleRange_00` must be a range that returns
 data; client programs use it as their first query.  The DSDF files in the
-examples directory show the other keys, including `cacheLevel_NN` for
-pre-built reduced resolution data.
+examples directory show the other keys.
+
+### Which kind of stream the reader writes
+
+Say which with one line:
+
+```
+das2Stream = 1      # the reader writes a das2 stream  (.d2s)
+das3Stream = 1      # the reader writes a das3 stream  (.d3b)
+```
+
+Both kinds get the same treatment: reduced resolution on request, text,
+CSV and CDF downloads, and caching.  The server picks the das3 or the das2
+averaging program to match, so `reducer` only needs to be given if you want
+a different one.  A das2 stream is not turned into a das3 stream for you;
+das3 can say much more about the data than das2 can, and filling that in
+well takes a person who knows the data.
+
+`Examples/Chirp` is a complete das3 source to copy from, `Examples/Spectra`
+a das2 one.
+
+### Keeping data on disk: cache levels
+
+A reader that takes a while, or a query for a year of one minute averages,
+need not be run every time.  Each `cacheLevel` line asks the server to keep
+the source's output on disk at one resolution, cut into blocks of time:
+
+```
+cacheLevel_00 = 'intrinsic | hourly'    # full resolution, one file an hour
+cacheLevel_10 = '60 s | daily'          # one minute averages, one file a day
+cacheLevel_20 = '600 s | monthly'       # ten minute averages, one file a month
+```
+
+A query is answered from the coarsest level that is still at least as fine
+as what was asked for, if every block it needs is there.  If one is
+missing the reader runs as usual, and the missing blocks are put on the
+work queue (below) to be built, so the next query for that range is quick.
+Blocks are one hour, day, month or year; "6 hours" is not supported yet.
+
+Nothing is built ahead of time unless you ask for it, see `dasflex_queue
+push` below.
 
 A file named `_dirinfo_.dsdf` holding just a `description` (and a
 `localId`) gives a title to that level of the tree.
@@ -99,17 +138,32 @@ Reload the server's front page.  The source is in the list on the left,
 and its page has a download form.  Run the example query there before
 telling anyone about it.
 
-## 5. The work queue
+## 5. The work queue and its daemon
 
 Jobs that take too long for a web request, building cache blocks above
 all, are handed to a work queue kept in [redis](https://redis.io).  The
 connection is `WORK_QUEUE_CONN` in the configuration file, by default a
 redis on the same machine.
 
+The program that does the work is `dasflex_workd`.  Nothing is built
+unless it is running:
+
+```bash
+dasflex_workd -c /var/www/dasflex/etc/dasflex.conf        # runs until stopped
+dasflex_workd -c /var/www/dasflex/etc/dasflex.conf --drain   # until the queue is empty
+```
+
+Run it as the account that owns the cache directory, not as root and not
+as the web server.  `etc/dasflex_workd.service.example` is a systemd unit
+for it.  Stopping it is safe at any time: the block being built is given
+up, its request goes back on the queue, and the next start carries on
+from the blocks already finished.
+
 ```bash
 dasflex_queue active      # tasks waiting or running
 dasflex_queue recent      # tasks that finished
 dasflex_queue failed      # requests that failed, and why
+dasflex_queue workers     # is the daemon alive, and what is it doing
 ```
 
 To ask for a stretch of cache to be built:
@@ -120,12 +174,15 @@ dasflex_queue push --source mymission/waves/spectra \
 ```
 
 `--res` is one of the resolutions the source's `cacheLevel` lines
-declare, or `intrinsic`.
+declare, or `intrinsic`.  Blocks that exist are left alone; add
+`--if-older-than 2024-06-01T12:00` (local time) to rebuild those written
+before a reader was fixed.
 
-> **Status, December 2026.**  The queue and the task that builds cache
-> blocks are in place.  The long-running worker that takes tasks off the
-> queue, and serving requests from the finished blocks, are being
-> completed for version 0.2.0.  Until then queued tasks wait.
+Importing a source again with `dasflex_cadd -I` removes the requests still
+waiting for it, since they were made for the old definition.  `dasflex_queue
+flush SOURCE` does the same by hand.  Cache files are never deleted by the
+server; after a change that makes old blocks wrong, remove the source's
+directory under `CACHE_ROOT/data` yourself.
 
 ## 6. When something is wrong
 

@@ -3,6 +3,8 @@
 import os.path
 import json
 
+from dasflex import conf
+
 g_sDas1File = 'das1.pro'
 g_sParamSecFrac = "format.secfrac"
 g_sParamSigDigit = "format.sigdigit"
@@ -19,48 +21,15 @@ g_tKeyConvention = (
 # ########################################################################## #
 
 def stripCppComments(sPath):
-	lLines = []
-	
-	fIn = open(sPath, encoding='UTF-8')
-	for sLine in fIn:
-		sLine = sLine.strip()
-		# Walk the line, if we are not in quotes and see '//' ignore everything
-		# from there to the end
-		iQuote = 0
-		iComment = -1
-		n = len(sLine)
-		for i in range(n):
-			if sLine[i] == '"': 
-				iQuote += 1
-				continue
-			if sLine[i] == '/' and (i < n-1) and (sLine[i+1] == '/') \
-				and (iQuote % 2 == 0):
-				iComment = i
-				break;
-					
-		if iComment > -1:
-			sLine = sLine[:iComment]
-			sLine = sLine.strip()
-			
-		lLines.append(sLine)
-
-	sData = '\n'.join(lLines)
-	
-	fIn.close()
-
-	return sData
+	"""See conf.stripJsonComments, this is the older name for it"""
+	return conf.stripJsonComments(sPath)
 
 def loadCommentedJson(sPath):
-	"""Read a commented Json file
+	"""Read a JSON file that may contain // comments.
 
-	Pre-parse a *.json file removing all C++ style commets, '//', and then
-	build a dictionary using the standard json.loads function.
-
-	Returns (dict): A dictionary object if the file exists and could be read
-		otherwise a ServerError is raised if basic parsing failed.
+	See conf.loadJson, this is the older name for it.
 	"""
-	sData = stripCppComments(sPath)
-	return json.loads(sData)
+	return conf.loadJson(sPath)
 
 # ######################################################################### #
 def getMime(dMimes, sType, sVersion, sSerial):
@@ -292,6 +261,8 @@ def getFormatSelection(dConf, lRdrOut, bWebSockConn=False):
 		elif sVer == "3":
 			lVers = [sVer]
 			lMimes = [getMime(dMime, 'das', sVer, "binary")[0]]
+			# das3_text re-writes a das3 stream with its values as text
+			lMimes.append( getMime(dMime, 'das', sVer, "text")[0] )
 
 		# We always have das2_ascii
 		if "2" in lVers:
@@ -319,7 +290,7 @@ def getFormatSelection(dConf, lRdrOut, bWebSockConn=False):
 		# if "3.0" in lVers:
 		#	lSerials.append( {"value":"xml"} )
 		
-		if sVer == '2':
+		if sVer in ('2', '3'):
 			dFmts['das']['props']['serial'] = {
 				"label":"Serialization",
 				"value":"binary",
@@ -562,10 +533,35 @@ def getCommands(dConf, lRdrOut):
 				'order': 5
 			}
 
+		elif sVer == '3':
+			# The das3 twin of the stage above.  Same options on purpose, so
+			# a client asks for text the same way from either kind of source.
+			sCmd = 'das3_text'
+			if 'D3S_TO_UTF8' in dConf: sCmd = dConf['D3S_TO_UTF8']
+			dFormatters['das_text'] = {
+				'label':sCmd,
+				'title':'das 3 binary to text',
+				'template':'%s -c #[%s#-s @#] #[%s#-r @#]'%(
+					sCmd, g_sParamSecFrac, g_sParamSigDigit
+				),
+				'activation':[
+					{'key':'format.serial', 'value':'text'},
+					{'key':'format.type',   'value':'das'},
+					{'key':'format.version','value':'3'}
+				],
+				'input':{'type':'das','version':'3'},
+				'output':{'type':'das','version':'3','variant':'text'},
+				'order': 5
+			}
+
 		if sVer.startswith('2') or sVer.startswith('3'):
 
+			# The settings are named DAS_..., not D2S_..., because these two
+			# converters read das2 and das3 streams alike.  (They were looked
+			# up under D2S_ names the example config never had, so the
+			# settings did nothing.)
 			sCmd = 'das3_csv'
-			if 'D2S_CSV_CONVERTER' in dConf: sCmd = dConf['D2S_CSV_CONVERTER']
+			if 'DAS_CSV_CONVERTER' in dConf: sCmd = dConf['DAS_CSV_CONVERTER']
 			dFormatters['das_csv'] = {
 				'label':sCmd,
 				'title':'das to CSV converter',
@@ -587,7 +583,7 @@ def getCommands(dConf, lRdrOut):
 			}
 
 			sCmd = "das3_cdf"
-			if 'D2S_CDF_CONVERTER' in dConf: sCmd = dConf['D2S_CDF_CONVERTER']
+			if 'DAS_CDF_CONVERTER' in dConf: sCmd = dConf['DAS_CDF_CONVERTER']
 			dFormatters['das_cdf'] = {
 				'label':sCmd,
 				'title':'das to CDF converter',

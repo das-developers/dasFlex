@@ -98,6 +98,7 @@ CONTACT_EMAIL  = "someone@my.site.org"
 CONTACT_URL    = "https://my.site.org/~someone/"
 
 LOG_PATH       = "/var/www/dasflex/log"   # Must be writable by Apache
+TMP_PATH       = "/var/www/dasflex/log/tmp"   # Scratch files, needs room
 VIEW_LOG_ALLOW = 127.0.0.1 ::1            # May view anyone's activity log
 
 # The data source named in the front page's sample code.  Pick one that
@@ -265,6 +266,22 @@ following URI into the Autoplot address bar and hit the green "Go" button:
 ```
 vap+das2server:https://localhost/das/server
 ```
+
+## Optional: the cache builder
+
+Data sources that declare cache levels are answered from files on disk
+once those files exist.  They are built in the background by
+`dasflex_workd`, which takes its work from a queue kept in redis.  A server
+runs fine without it; queries are then always answered by the readers.
+
+```bash
+$ sudo dnf install redis && sudo systemctl enable --now redis    # RHEL
+$ sudo apt install redis-server                                  # Debian
+```
+Then install `$ROOT/etc/dasflex_workd.service.example` as a systemd unit,
+the steps are at the top of that file.  See section 5 of
+[docs/GettingStarted.md](docs/GettingStarted.md) for the day to day
+commands.
 
 ## Next steps
 

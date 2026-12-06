@@ -2,9 +2,10 @@
 """Quick and dirty dasFlex node generator for das{2,3}_from_cdf readers.
 
 THROW-AWAY.  Written to get TRACERS L2 CDFs onto a das server quickly.  It
-will be replaced by the cadd CDF input path and the command info registry
-(see co_notes/dev_plan.md).  Until then it does its best by scraping the
-human readable -n and -V output of the readers.
+will be replaced when dasflex_cadd can take CDF files as input and the
+readers can describe their own options in a form a program can read.  Until
+then it does its best by scraping the human readable -n and -V output of the
+readers.
 
 Usage::
 
@@ -148,8 +149,8 @@ def minute(dt, bUp=False):
 	return dt.strftime('%Y-%m-%dT%H:%M')
 
 # ########################################################################## #
-# Formatter boilerplate, copied from the live tracers nodes with the bugs found
-# on 2026-10-19 fixed (co_notes/command_info_design.md):
+# Formatter boilerplate, copied from the live tracers nodes with two bugs
+# found there on 2026-10-19 fixed:
 #  - headers / dataset IDs use value tests, so UI defaults match the output
 #  - only delimiters that survive misc.checkParams and das3_csv -d are offered
 

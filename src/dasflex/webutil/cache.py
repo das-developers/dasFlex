@@ -1,34 +1,73 @@
-"""Cache solver for the dasflex block cache.
+"""The cache solver: where a query's cache blocks are, and which are missing.
 
-This module answers one question for the front door and the work daemon
-alike: for a given data source and a given fully-translated parameter
-set, where do the cache blocks live, and which ones are missing?
+A data source may keep its output on disk, cut into blocks of time, at full
+resolution and at reduced ones.  This module answers one question, for the
+web server and for the work daemon alike: given a data source and a query,
+which block files hold the answer?
 
-Design authority: co_notes/design_cache_system.md (decisions D1-D12).
-The short form:
+It does not read data, run readers or talk to the work queue.  It reads the
+source's definition, does arithmetic on times and names, and looks whether
+files exist.
 
-  - Two requests share a cache set iff the replaced pipeline stages'
-	command lines are identical after template expansion (D4).  The
-	norm_params string, the mnemonics map and default removal are an
-	encoding of that invariant, never a second source of truth.
-  - The cache boundary is the last pipeline stage declaring binary
-	variant das output; the reader is assumed binary regardless (D2).
-  - Blocks are served as-is at the coarsest stored resolution not
-	exceeding the request; there is no re-binning (D3).
-  - The disk tree is FROZEN (D6):
-	CACHE_ROOT/data/<localid>/<coords>/<fmt>/<norm>/<coarse dirs>/
-	   <blockstart>_<res>.<ext>
-	Changes to the rendering rules are append-only (D7): new cases may
-	be added, the rendering of existing inputs must never change, or
-	previously written blocks would be re-interpreted.
-  - Everything here is N-coordinate in shape; non-time coordinates are
-	refused at the implementation layer only (D11, edition one).
+The rules, and the reasons for them
+-----------------------------------
 
-The old das2py-server cache functions that used to live in this file
-are retired; thin shims at the bottom keep the legacy das2.2 handlers
-importable (they now always see "not cacheable" and serve live).
+What is cached.  A query is answered by a pipeline of programs: a reader,
+maybe an averager, maybe a converter to text, CSV or CDF.  The cache keeps
+the output of the last stage that writes a binary das stream, normally the
+reader or the averager.  Converters after that point run on every query,
+on top of the cache.  So one set of blocks serves a query whether it wants
+the stream as binary, text, CSV or CDF.
 
-Schema read from internal.json (final spelling, see ledger section 2)::
+Which queries share blocks.  Two queries may use the same blocks only if
+the cached stages would be run with exactly the same command lines for
+both.  Every parameter those stages look at, apart from the time range and
+the resolution, therefore becomes part of the directory name (the
+"norm_params" part below).  Each such parameter needs a one letter
+"mnemonic" in the source's cache settings to be written there.  A query
+using a parameter that has none is not cached at all: quietly ignoring it
+would hand one query's data to another.
+
+No averaging of averages.  Blocks are sent as they are.  A query asking
+for bins of at most N seconds is given the coarsest stored level that is
+not coarser than N; getting finer data than asked for is allowed by the
+das protocol.  Averaging a stored level down further is not done, because
+without the count of points behind each stored average the result would be
+biased.  A query with no resolution at all can only use full resolution
+("intrinsic") blocks.
+
+All or nothing.  If one block a query needs is missing, the whole query is
+answered by the reader.  Cached and live data are never spliced together.
+
+The directory tree
+------------------
+
+  CACHE_ROOT/data/<source id>/<coordinate>/<das2|das3>/<norm_params>/
+     <year>/<month>/.../<block start>_<resolution>.<d2s|d3b>
+
+for example
+
+  .../data/examples/chirp/time/das3/_noparam/2026/01/2026-01-01_bin-60s.d3b
+  .../data/cassini/rpws/hires_midfreq_spectra/time/das2/o10khz/2014/2014-06_bin-600s.d2s
+
+The directories go down to one step above the block size, and the file
+name holds the block's start time and resolution.  All the levels with one
+block size sit side by side in one directory.
+
+THE TREE IS FROZEN.  Files written under these rules stay on disk for
+years.  If the way a name is made from its inputs were changed, the server
+would look for existing blocks under the new name, miss them, and build
+everything again, or worse, find an old file under a name that now means
+something else.  So the tables and functions below that make names may
+have new cases ADDED, but what they give for an input they already accept
+must not change.  Comments below say "name-making" where this applies.
+
+What is not done yet.  The request format, the settings and the tree all
+allow for coordinates other than time (spacecraft clock, position) and for
+several coordinates at once.  The code only handles a single time
+coordinate and says "not implemented" for the rest.
+
+Settings read from a source's internal.json::
 
 	"cache": {
 	   "mnemonics": {
@@ -47,38 +86,42 @@ Schema read from internal.json (final spelling, see ledger section 2)::
 	   ]
 	}
 
-Coordinate roles are never declared here; they are read from the
-companion flex.json interface.coords section (D10).
+A "blockSet" is one cache level: a block size and a resolution.  (The older
+das2 server called these cache levels, and DSDF files still do.)  The
+"cacheSets" list says which parameter combinations may be cached at all;
+it exists so that a client can not fill the disk by asking for every
+combination there is.
+
+Which query parameters carry the time range and the resolution is not
+written here.  It is read from the public half of the source definition,
+flex.json, under interface.coords.
 """
 
 import os
 import re
+import shlex
 
 from os.path import join as pjoin
 
 from das3.dastime import DasTime
 
 from . import errors as E
+from .. import duration
 
 
 # ########################################################################## #
 # Small vocabulary tables.
 #
-# All of these are identity bearing: their output is baked into paths on
-# disk, so entries may be ADDED but existing renderings must never change
-# (D7).  Treat every edit here as a schema migration question.
+# All of these are name-making (see "THE TREE IS FROZEN" above): what they
+# give ends up in the names of files on disk.  Entries may be ADDED, the
+# result for an entry that exists must not change.
 
-# Seconds per duration unit, for resolution comparison and TTL parsing.
-# Month and year are deliberately absent: they are legal block sizes but
-# not fixed durations, so they may never name a resolution.
-_dDurSec = {
-	's':1.0, 'sec':1.0, 'second':1.0, 'seconds':1.0,
-	'ms':0.001, 'millisec':0.001, 'millisecond':0.001, 'milliseconds':0.001,
-	'min':60.0, 'minute':60.0, 'minutes':60.0,
-	'h':3600.0, 'hr':3600.0, 'hour':3600.0, 'hours':3600.0,
-	'd':86400.0, 'day':86400.0, 'days':86400.0,
-	'week':604800.0, 'weeks':604800.0,
-}
+# Durations ("60 s", "0.25s") are read by the shared duration module.  The
+# old names are kept here because resolutions are this module's business
+# and the rest of the file reads better with them.
+_dDurSec = duration.UNIT_SEC
+parseDur = duration.parse
+durToSec = duration.toSec
 
 # Canonical time field names (match das2C uri.h das_time_uridef) plus
 # accepted aliases from config files.
@@ -96,9 +139,9 @@ _dTimeField = {
 _dTimeIdx  = {'year':0, 'month':1, 'mday':2, 'hour':3, 'minute':4, 'second':5}
 _dTimeBase = {'year':0, 'month':1, 'mday':1, 'hour':0, 'minute':0, 'second':0}
 
-# Stream extension by das major version.  Fixed here on purpose: the
-# extension is part of the frozen tree, it must not float with mime.json
-# edits (D6, D7).
+# File extension by das major version.  Written here on purpose and not
+# taken from mime.json: the extension is part of every block's name, and it
+# must not change because someone edited a config file.
 _dFmtExt = {'das2':'d2s', 'das3':'d3b'}
 
 # Win32 device names: a path component with one of these as its stem is
@@ -108,9 +151,9 @@ _sDevices = set(
 	['com%d'%i for i in range(1,10)] + ['lpt%d'%i for i in range(1,10)]
 )
 
-# Characters percent-encoded inside leaf values (D5).  The separators we
-# assign meaning to ('_' '+' '%'), path and selector characters, and the
-# Win32 reserved set.  Space is included: it is only forbidden trailing
+# Characters that are percent-encoded when a parameter value is written into
+# a directory name.  The separators this module gives meaning to ('_' '+'
+# '%'), path and selector characters, and the set Windows reserves.  Space is included: it is only forbidden trailing
 # on win32, but an embedded space in a path component is a lifelong
 # quoting hazard for admin shell work on the cache tree.
 _sEncChars = set('_+%/\\<>:"|?* \'')
@@ -119,42 +162,13 @@ _sEncChars = set('_+%/\\<>:"|?* \'')
 # ########################################################################## #
 # Duration and block-size parsing
 
-def parseDur(sVal):
-	"""Split a duration string like '600 s' or '0.25s' into value and unit.
-
-	:param sVal: the duration text, a number followed by a unit word.
-	:returns: (float, str) the value and the unit text as written.
-	:raises: ServerError if the text does not parse.
-	"""
-	m = re.fullmatch(r'\s*([0-9][0-9.eE+\-]*)\s*([a-zA-Z]+)\s*', sVal)
-	if not m:
-		raise E.ServerError("Can't parse duration '%s' (expect NUMBER UNIT)"%sVal)
-	try:
-		rVal = float(m.group(1))
-	except ValueError:
-		raise E.ServerError("Bad number in duration '%s'"%sVal)
-	return (rVal, m.group(2))
-
-
-def durToSec(sVal):
-	"""Convert a duration string with a time unit to seconds.
-
-	:raises: ServerError for unknown units, including month and year,
-	   which have no fixed length and may not name a resolution.
-	"""
-	(rVal, sUnit) = parseDur(sVal)
-	sLow = sUnit.lower()
-	if sLow not in _dDurSec:
-		raise E.ServerError("Unknown time unit '%s' in duration '%s'"%(sUnit, sVal))
-	return rVal * _dDurSec[sLow]
-
-
 def parseBlock(sVal):
 	"""Split a block size like '1 day' into (count, canonical field name).
 
-	Block sizes are N whole units of a named coordinate field (D8), so
-	the count must be a positive integer; only block BOUNDARIES are
-	locked to integer field values, resolutions stay arbitrary.
+	A block is N whole units of one field of the coordinate: 1 day, 1 hour.
+	Whole units so that block edges fall on round values of that field,
+	which is what lets a block's start time serve as its file name.  A
+	resolution has no such limit, "0.25 s" is fine.
 	"""
 	m = re.fullmatch(r'\s*([0-9]+)\s*([a-zA-Z]+)\s*', sVal)
 	if not m:
@@ -175,7 +189,7 @@ def resLiteral(sRes):
 	word 'intrinsic' passes through.  The numeric part is re-rendered so
 	that '600 s' and '600.0s' land on the same name; the unit keeps its
 	declared spelling and case since it comes from config, not users.
-	Identity bearing, append-only (D7).
+	Name-making: do not change what an accepted input gives.
 	"""
 	if sRes.strip().lower() == 'intrinsic':
 		return 'intrinsic'
@@ -204,12 +218,17 @@ def sameRes(sResA, sResB):
 
 
 # ########################################################################## #
-# Leaf value encoding (D5): a security control, not cosmetics.
+# Writing parameter values into directory names
+#
+# A value comes from a client and ends up as part of a path on the server's
+# disk.  The encoding below is what keeps "../../etc" a harmless directory
+# name; it is a security measure first and a naming convention second.
 
 def encToken(sTok):
 	"""Encode one leaf value token for use inside a path component.
 
-	Folds to lower case (D5, settled), percent-encodes the separator,
+	Folds to lower case (so that 10KHz and 10khz share one set of
+	blocks, as nearly all readers take them to mean), percent-encodes the separator,
 	path, and Win32 reserved characters plus controls, encodes a leading
 	dot and a trailing dot or space, and defuses Win32 device names by
 	encoding their first character.
@@ -276,10 +295,11 @@ def safeIdComponent(sComp):
 	spellings of one source on disk.  '_', '+' and '%' are legal here.
 	They are separators only inside the norm_params component, which is
 	built by encodeLeaf(), and real source names are full of underscores
-	(cassini/rpws/hires_midfreq_spectra, the ledger's own D6 example).
+	(cassini/rpws/hires_midfreq_spectra).
 
 	:raises: ServerError for a name that is unsafe as a directory or is
-	   not plain ascii (D5: disk names stay ascii in any locale).
+	   not plain ascii.  Names on disk stay ascii so that they read the
+	   same whatever locale an admin's shell is in.
 	"""
 	if sComp.startswith('.'):
 		raise E.ServerError(
@@ -361,7 +381,7 @@ def checkMnemonics(dMnems):
 
 
 # ########################################################################## #
-# Coordinate roles, read from flex.json (D10)
+# Which query parameters carry the range and resolution, from flex.json
 
 def coordRoles(fLog, dIface):
 	"""Walk flex.json interface.coords and report each coordinate's
@@ -394,14 +414,16 @@ def coordRoles(fLog, dIface):
 
 
 # ########################################################################## #
-# Pipeline boundary (D2)
+# Where the cached part of a pipeline ends
 
 def boundaryIndex(fLog, lCmds):
 	"""Find the index of the last pipeline stage the cache replaces.
 
 	That is the last stage declaring das output that is not the text
 	variant.  Stage 0 (the reader) is assumed das binary no matter what
-	it declares; a text reader merely wastes disk, its own problem (D2).
+	it declares.  The das programs read text streams as readily as binary
+	ones, so a reader that writes text still works, its blocks are just
+	bigger than they need to be.
 
 	:param lCmds: the triggered command list from command.triggered().
 	:returns: the index of the boundary stage, or -1 when even the
@@ -453,7 +475,8 @@ def paramsInStages(lCmds):
 	Both template references and activation keys count: a parameter that
 	selects between two readers changes the realized command line even
 	when it never appears in the template text, and the identity
-	invariant is over realized command lines (D4).
+	rule is about the command lines actually run (see "Which queries
+	share blocks" at the top).
 	"""
 	lNames = set()
 	for dCmd in lCmds:
@@ -471,7 +494,7 @@ def paramsInStages(lCmds):
 
 
 # ########################################################################## #
-# Identity (D4)
+# A query's place among the cached parameter combinations ("identity")
 
 def identity(fLog, dCache, lReplaced, dParams, dDefaults, lCoords):
 	"""Compute the cache identity leaves and the norm_params string.
@@ -580,7 +603,7 @@ def gate(fLog, dCache, dLeaves):
 
 
 # ########################################################################## #
-# blockSet selection (D3: coarsest stored resolution at or below request)
+# Choosing the cache level: the coarsest one that is not coarser than asked
 
 def blockSets(fLog, dCache, lCoords):
 	"""Validate and return the declared blockSets.
@@ -599,12 +622,13 @@ def blockSets(fLog, dCache, lCoords):
 
 
 def pickBlockSet(fLog, lSets, lCoords, dParams, setConsumed=None):
-	"""Choose the blockSet for a front-door request.
+	"""Choose the cache level (blockSet) for a query.
 
-	Serve-as-is policy (D3): among sets whose resolution does not exceed
-	the requested bin size, take the coarsest.  With no bin parameter in
-	the request only an intrinsic set qualifies (the slow-reader case).
-	Edition one: single time coordinate only.
+	Among the levels whose resolution is not coarser than the bin size
+	asked for, take the coarsest.  A query that names no bin size can only
+	use a full resolution ("intrinsic") level; that is worth having for a
+	reader that is slow whatever the resolution.  Only a single time
+	coordinate is handled so far.
 
 	:param setConsumed: parameter names the REPLACED stages consume.  A
 	   resolution parameter that no replaced stage sees cannot change the
@@ -656,10 +680,11 @@ def pickBlockSet(fLog, lSets, lCoords, dParams, setConsumed=None):
 
 
 def blockSetByRes(fLog, lSets, lCoords, sRes):
-	"""Find the blockSet a queued request's "res" member names.
+	"""Find the cache level a build request's "res" member names.
 
-	Queue requests address blockSets by resolution string, never by
-	index (ledger section 2, resolved 2026-11-06).
+	Requests name a level by its resolution, "60 s", not by its position
+	in the blockSets list.  A position would silently come to mean another
+	level when someone inserts a line in the source's settings.
 	"""
 	if len(lCoords) != 1:
 		raise E.TodoError("Multi-coordinate caching is not implemented")
@@ -671,7 +696,7 @@ def blockSetByRes(fLog, lSets, lCoords, sRes):
 
 
 # ########################################################################## #
-# Block snapping and iteration (D8)
+# Block boundaries: which blocks cover a time range
 
 def snapTime(dt, sField, n):
 	"""Snap a time down to the containing block boundary.
@@ -725,12 +750,15 @@ def blockStarts(fLog, dBlockSet, sBeg, sEnd):
 
 
 # ########################################################################## #
-# Path rendering for the frozen tree (D6)
+# Block file names (name-making, see "THE TREE IS FROZEN" at the top)
 #
-# Directory components descend to ONE LEVEL ABOVE the block field; the
-# file name carries the block start at full block precision plus the
-# resolution literal.  The $-token twin of each rule feeds the future
-# das3_cache_rdr argv (D1); keep the two in step.
+# Directories go down to ONE STEP ABOVE the block size, and the file name
+# holds the block's start time, to the precision of the block size, and the
+# resolution.  Each table has a twin written with $Y, $m ... in place of the
+# numbers.  That one makes the path template handed to the cache reader,
+# das3_cache_rdr, which is told nothing else about the tree: it gets a
+# template and a time range and finds the files.  The two tables of a pair
+# have to be changed together.
 
 _dDirFmt = {
 	'year':   [],
@@ -793,8 +821,8 @@ def blockTemplate(sField, sResLit, sExt):
 # The solution record
 
 class CacheSolution(object):
-	"""Everything the front door or a worker needs to know about where
-	one request's cache blocks live.  Produced by solve(); treat the
+	"""Everything the web server or the work daemon needs to know about
+	where one request's cache blocks are.  Produced by solve(); treat the
 	members as read-only.
 
 	When .cacheable is False, .reason says why in one line.
@@ -818,6 +846,8 @@ class CacheSolution(object):
 		self.sResLit   = None      # 'bin-600s' | 'intrinsic'
 		self.lRanges   = []        # [(coord, sMin, sMax)]
 		self.sSetDir   = None      # abs dir: CACHE_ROOT/data/.../norm
+		self.sConv     = 'flex'    # the convention the request came under
+		self.dBuild    = {}        # parameters a build request must carry
 		self.lStarts   = []        # block start DasTimes for the request
 
 	def blockPath(self, dtBeg):
@@ -848,14 +878,17 @@ class CacheSolution(object):
 		return lRuns
 
 	def missRequests(self, sIfOlderThan=None):
-		"""Semantic queue requests for the missing runs (D9).
+		"""Requests for the work queue that would build the missing blocks,
+		one for each unbroken run of them.
 
-		Parameters ride in the internal (flex) namespace since identity
-		operates post-translation; one request per contiguous run.
+		Each carries exactly the parameters that shape the cached stages
+		(self.dBuild, see solve()) and the convention the query came under.
+		The daemon then arrives at the same pipeline and the same cache
+		directory as this request did.  Leave either out and it may build
+		perfectly good blocks somewhere this request will never look: for a
+		source that has both a das2 and a das3 reader, say, the default
+		output version differs between conventions.
 		"""
-		dParams = {}
-		for sLeaf in self.dLeaves:
-			dParams[sLeaf] = self.dLeaves[sLeaf]['raw']
 		lReqs = []
 		sCoord = self.lCoords[0]['name']
 		for (dtBeg, dtEnd) in self.missing():
@@ -864,8 +897,8 @@ class CacheSolution(object):
 				'source': self.sSource,
 				'ranges': { sCoord: [str(dtBeg)[:19], str(dtEnd)[:19]] },
 				'res': str(self.dBlockSet['res'][0]),
-				'params': dParams,
-				'convention': 'flex',
+				'params': dict(self.dBuild),
+				'convention': self.sConv,
 			}
 			if sIfOlderThan:
 				dReq['ifOlderThan'] = sIfOlderThan
@@ -874,12 +907,82 @@ class CacheSolution(object):
 
 
 # ########################################################################## #
+# Reading a request back out of the cache
+
+def readPipeline(fLog, dConf, sol, dParams):
+	"""The shell command that answers a request from cache blocks.
+
+	It replaces the stages whose output is kept in the cache (the reader,
+	and the averager for a reduced level) with one run of the cache reader.
+	The stages after those, a converter to text or CSV for example, are
+	added unchanged.
+
+	Only call this when sol.missing() is empty.  The cache reader joins
+	the block files it finds and can not tell that one is absent.
+
+	:param sol: a solution from solve() with .cacheable True
+	:param dParams: the same parameters given to solve()
+	:returns: the command line as text
+	"""
+	from . import command  # see solve()
+
+	sRdr = dConf.get('DAS_CACHE_RDR', 'das3_cache_rdr')
+	lCmd = [sRdr]
+
+	# Times are passed in one fixed form whatever the client typed, a
+	# comma inside one would split the range in the wrong place.
+	sBeg = str(DasTime(sol.lRanges[0][1]))
+	sEnd = str(DasTime(sol.lRanges[0][2]))
+
+	sRes = str(sol.dBlockSet['res'][0]).strip()
+	bBinned = (sRes.lower() != 'intrinsic')
+	if bBinned:
+		rRes = durToSec(sRes)
+		# Two bins more on each side.  A client drawing lines between
+		# averages needs a point beyond each edge of its plot, or the line
+		# stops short of the edge.  Sparse data is the case that shows it.
+		# The neighbor blocks this reaches into are not checked for, if
+		# one is absent the reply just has no extra points on that side.
+		lCmd += ['-w', '%g'%(2*rRes)]
+
+	# What the old das2 server wrote into the header of a reply that came
+	# from its cache.  Clients use it to tell what they were sent, since
+	# the resolution can be finer than the one they asked for.
+	lCmd += ['-p', 'datetimeRange:xCacheRange=%s,%s'%(sBeg, sEnd)]
+	if bBinned:
+		lCmd += ['-p', 'real:xCacheResolution=%gs'%rRes]
+
+	if sol.sFmt == 'das2':
+		# das2 readers commonly put the time range they were ASKED for in
+		# the stream header as xRange, and clients use it as the range of
+		# the plot.  A block holds its own range there, and the cache
+		# reader keeps the first block's header, so without this a reply
+		# covering a month would say it covers its first day.
+		lCmd += ['-p', 'datetimeRange:xRange=%s,%s'%(sBeg, sEnd)]
+
+	lCmd.append(sol.pathTemplate())
+	lCmd.append('time:%s,%s'%(sBeg, sEnd))
+
+	# Quoted for the shell: the path template is full of '$' signs, and the
+	# pieces of it that come from query parameters are not ours to trust.
+	lStages = [' '.join(shlex.quote(s) for s in lCmd)]
+
+	sAfter = command.pipeline(fLog, sol.lCmds[sol.iBound+1:], dParams)
+	if len(sAfter) > 0:
+		lStages.append(sAfter)
+	return ' | '.join(lStages)
+
+
+# ########################################################################## #
 # Parameter translation, shared with the work daemon
 #
-# The front door (handlers/d3data.py) applies convention defaults and
-# translations inline; the worker must realize requests through the same
-# rules or cache blocks drift from live output (D9).  Keep in step with
-# d3data.handleReq until that handler is refactored onto this helper.
+# A client may write a query in one of several conventions (flex, das2,
+# hapi), each with its own parameter names and defaults.  The web handler
+# (handlers/d3data.py) turns those into the server's own names itself, in
+# handleReq().  The work daemon has to do the very same for a queued
+# request, or it would build blocks that differ from what a live query
+# gets.  The function below is the daemon's copy of those rules; change
+# both together until the handler is moved onto this one.
 
 def internalParams(fLog, dSrc, sConv, dQuery):
 	"""Translate a client-namespace query into internal parameter names.
@@ -935,6 +1038,7 @@ def solve(fLog, dConf, sLocalId, dSrc, dIface, dParams, sConv='flex'):
 	# Local ids come out of the catalog tooling lower case, but the
 	# request path spelling reaches here, so fold rather than trust.
 	sol = CacheSolution(sLocalId.strip('/').lower())
+	sol.sConv = sConv
 
 	def _no(sWhy):
 		sol.reason = sWhy
@@ -982,6 +1086,27 @@ def solve(fLog, dConf, sLocalId, dSrc, dIface, dParams, sConv='flex'):
 	if sol.sFmt is None:
 		return _no("boundary stage das version is not recognized")
 
+	# What a request to BUILD these blocks has to say, so that the work
+	# daemon realizes the same cached stages.  That is every parameter one
+	# of those stages looks at, with the value the stage actually saw.  A
+	# later stage can set parameters for the ones before it: a query for
+	# CSV carries format.type=csv, but the CSV converter tells the reader
+	# format.type=das, and it is the reader that is being cached.  The
+	# coordinate range and resolution are left out, the daemon sets those
+	# block by block.
+	dSeen = dict(dParams)
+	for dCmd in reversed(sol.lCmds):      # the order command.triggered() uses
+		for dSet in dCmd.get('set', []):
+			if 'key' in dSet:
+				dSeen[dSet['key']] = dSet.get('value', True)
+	setCoordParams = set()
+	for dCoord in sol.lCoords:
+		for sRole in ('min', 'max', 'res'):
+			if dCoord[sRole]: setCoordParams.add(dCoord[sRole])
+	for sName in paramsInStages(sol.lCmds[:sol.iBound+1]):
+		if (sName in dSeen) and (sName not in setCoordParams):
+			sol.dBuild[sName] = dSeen[sName]
+
 	(sol.sNorm, sol.dLeaves) = identity(
 		fLog, dCache, sol.lCmds[:sol.iBound+1], dParams,
 		convDefaults(dSrc, sConv), sol.lCoords)
@@ -1000,8 +1125,9 @@ def solve(fLog, dConf, sLocalId, dSrc, dIface, dParams, sConv='flex'):
 
 	sol.sResLit = resLiteral(str(sol.dBlockSet['res'][0]))
 
-	# Assemble the cache set directory: every component re-checked, the
-	# tree is the one namespace we can never reinterpret (D6/D7).
+	# Put the directory for this query's blocks together.  Every part is
+	# checked once more on the way: this is where text that came from a
+	# client becomes a path on disk.
 	sSect = safeComponent('_'.join(c['name'] for c in sol.lCoords))
 	lIdComps = [s for s in sol.sSource.split('/') if len(s) > 0]
 	for sComp in lIdComps:
@@ -1010,8 +1136,22 @@ def solve(fLog, dConf, sLocalId, dSrc, dIface, dParams, sConv='flex'):
 		dConf['CACHE_ROOT'], 'data', *(lIdComps + [
 		sSect, safeComponent(sol.sFmt), sol.sNorm]))
 
-	(sol.sField, sol.nBlock, sol.lStarts) = blockStarts(
-		fLog, sol.dBlockSet, sol.lRanges[0][1], sol.lRanges[0][2])
+	try:
+		(sol.sField, sol.nBlock, sol.lStarts) = blockStarts(
+			fLog, sol.dBlockSet, sol.lRanges[0][1], sol.lRanges[0][2])
+	except ValueError as e:
+		raise E.QueryError(str(e))    # a time that can not be read
+
+	# The cache reader (das3_cache_rdr) takes each block file to cover ONE
+	# unit of the smallest time field in its name: one day, one hour.  A
+	# "6 hour" block would be read as if it ended after its first hour, and
+	# five hours of data would go missing from the reply without any error.
+	# So such a cache level is not used at all until the reader learns
+	# multiples.  The block arithmetic in this module already handles them.
+	if sol.nBlock != 1:
+		return _no("cache blocks of %d %ss are not supported yet, use blocks "
+		           "of one year, month, day, hour, minute or second"%(
+		           sol.nBlock, sol.sField))
 
 	sol.cacheable = True
 	sol.reason = ''
@@ -1290,8 +1430,10 @@ class TestSolver(unittest.TestCase):
 		self.assertEqual(len(lReqs), 2)
 		self.assertEqual(lReqs[0]['source'], 'examples/spectra')
 		self.assertEqual(lReqs[0]['res'], '0.25 s')
-		self.assertEqual(lReqs[0]['params'], {'read.opts':'10khz'})
-		self.assertEqual(lReqs[0]['convention'], 'flex')
+		# everything the cached stages look at, and how the query arrived
+		self.assertEqual(lReqs[0]['params'], {'read.opts':'10khz',
+			'format.type':'das', 'format.version':'2'})
+		self.assertEqual(lReqs[0]['convention'], 'das2')
 
 	def test_no_bin_param_needs_intrinsic(self):
 		sol = self._solve({'start_time':'2026-09-27', 'end_time':'2026-09-28'})
@@ -1359,6 +1501,41 @@ class TestSolver(unittest.TestCase):
 		                   'resolution':'0.3', 'params':'10khz'})
 		self.assertTrue(sol.pathTemplate().endswith(
 			'/time/das2/o10khz/$Y/$m/$Y-$m-$d_bin-0.25s.d2s'))
+
+	def test_read_pipeline(self):
+		dQuery = {'start_time':'2026-09-27', 'end_time':'2026-09-28',
+		          'resolution':'0.3', 'params':'10khz'}
+		dParams = internalParams(self.fLog, _dTestSrc, 'das2', dQuery)
+		sol = self._solve(dQuery)
+		self.assertTrue(sol.cacheable, sol.reason)
+		sCmd = readPipeline(self.fLog, self.dConf, sol, dParams)
+		lArgs = shlex.split(sCmd.split(' | ')[0])
+		self.assertEqual(lArgs[0], 'das3_cache_rdr')
+		# two bins of 0.25 s on each side
+		self.assertEqual(lArgs[lArgs.index('-w') + 1], '0.5')
+		self.assertIn('real:xCacheResolution=0.25s', lArgs)
+		# das2 clients take the plot range from xRange
+		self.assertTrue(any(a.startswith('datetimeRange:xRange=2026-09-27T')
+		                    for a in lArgs))
+		# the '$' signs reach the program, the shell does not get at them
+		self.assertEqual(lArgs[-2], sol.pathTemplate())
+		self.assertTrue(lArgs[-1].startswith('time:2026-09-27T00:00:00'))
+		self.assertIn(',2026-09-28T00:00:00', lArgs[-1])
+
+	def test_multi_unit_blocks_refused(self):
+		# The cache reader takes a block to be ONE unit of its time field
+		dSrc = json.loads(json.dumps(_dTestSrc))
+		for dSet in dSrc['cache']['blockSets']:
+			dSet['blocks'] = ['6 hour']
+		sol = self._solve({'start_time':'2026-09-27', 'end_time':'2026-09-28',
+		                   'resolution':'0.3', 'params':'10khz'}, dSrc=dSrc)
+		self.assertFalse(sol.cacheable)
+		self.assertIn('not supported', sol.reason)
+
+	def test_unreadable_time_is_the_clients_error(self):
+		self.assertRaises(E.QueryError, self._solve,
+			{'start_time':'garbage', 'end_time':'2026-09-28',
+			 'resolution':'0.3', 'params':'10khz'})
 
 
 if __name__ == '__main__':

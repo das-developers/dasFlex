@@ -21,8 +21,8 @@ Draft layout (parallel arrays, numbered sets)::
      }
    }
 
-Current layout (see co_notes/design_cache_system.md section 2, and
-util/convdsdf.py which writes the same thing from a DSDF)::
+Current layout (described at the top of src/dasflex/webutil/cache.py;
+util/convdsdf.py writes the same thing from a DSDF)::
 
    "cache": {
      "mnemonics": {"read.opts": "o"},

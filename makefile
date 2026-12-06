@@ -36,7 +36,8 @@ TEST_SRV:=test_srv
 DAS2C_PATH=$(abspath ../das2C/build.$(N_ARCH))
 DAS2C_BINS=das1_ascii das1_bin_avg das2_ascii das2_bin_avg das2_bin_avgsec \
  das2_bin_peakavgsec das2_bin_ratesec das2_cache_rdr das2_from_das1 \
- das2_from_tagged_das1 das2_hapi das2_histo das2_psd das3_cdf das3_csv
+ das2_from_tagged_das1 das2_hapi das2_histo das2_psd das3_cdf das3_csv \
+ das3_text das3_bin_avgsec das3_cache_rdr das3_from_das2
 
 DAS2C_LIBS=libcdf.so
 
@@ -73,7 +74,7 @@ PIP_ARGS=--isolated --no-python-version-warning
 # ########################################################################### #
 
 SRC:= \
-__init__.py \
+__init__.py conf.py duration.py errors.py \
 \
 handlers/__init__.py handlers/catalog.py handlers/d3data.py \
 handlers/d3form.py handlers/debug.py handlers/directory.py handlers/id.py \
@@ -83,19 +84,20 @@ handlers/resource.py handlers/verify.py \
 scripts/cgimain.py scripts/cgilog.py scripts/wsgimain.py scripts/wsgilog.py \
 scripts/websocd.py scripts/cupdate.py \
 scripts/das2test.py scripts/mkroot.py scripts/cadd.py \
-scripts/queue.py \
+scripts/queue.py scripts/workd.py \
 \
-tasks/__init__.py tasks/cachetask.py \
+tasks/__init__.py tasks/cachetask.py tasks/queue.py \
 \
 util/__init__.py util/catalog.py util/convdsdf.py util/formats.py \
 \
 webutil/__init__.py webutil/auth.py webutil/cache.py webutil/command.py \
 webutil/errors.py webutil/mime.py webutil/misc.py webutil/page.py \
-webutil/task.py webutil/webio.py \
+webutil/webio.py \
 \
 root/etc/dasflex.conf.example.in \
 root/etc/mime.json.example \
 root/etc/das2peers.ini.example.in \
+root/etc/dasflex_workd.service.example.in \
 root/wsgi/dasflex.wsgi root/wsgi/dasflex_log.wsgi root/wsgi/apache.conf.example.in \
 root/Examples/_dirinfo_.dsdf \
 root/Examples/UNLICENSE \
@@ -109,6 +111,8 @@ root/Examples/Random/reader.py \
 root/Examples/Random.dsdf.in \
 root/Examples/Model.dsdf.in \
 root/Examples/Model/reader.py \
+root/Examples/Chirp.dsdf.in \
+root/Examples/Chirp/reader.py \
 root/Examples/Spectra/reader.sh.in \
 root/Examples/Spectra.dsdf.in \
 root/Examples/Waveform/reader.py \
@@ -124,7 +128,7 @@ root/Examples/Waveform/vgr_data/WFROWPFX.FMT \
 
 SRC_FILES:=$(patsubst %,src/dasflex/%,$(SRC)) pyproject.toml MANIFEST.in
 
-SCRIPTS:=websocd cupdate das2test mkroot cadd queue
+SCRIPTS:=websocd cupdate das2test mkroot cadd queue workd
 SCRIPT_MOD:=$(patsubst %,dasflex.scripts.%,$(SCRIPTS))
 
 # ########################################################################### #
@@ -179,7 +183,9 @@ endif
 	./test_srv/bin/python -m pip install $(PIP_ARGS) dist/$(WHEEL_FILE)
 	./test_srv/bin/python -m pip install $(PIP_ARGS) --force-reinstall --no-deps dist/$(WHEEL_FILE)
 	@for MOD in $(SCRIPT_MOD) ; do ./test_srv/bin/python -m $$MOD -h ; done
-	./test_srv/bin/python -m unittest dasflex.webutil.auth dasflex.webutil.webio
+	./test_srv/bin/python -m unittest dasflex.webutil.auth dasflex.webutil.webio \
+	   dasflex.webutil.cache dasflex.tasks.queue dasflex.tasks.cachetask \
+	   dasflex.scripts.workd
 	./test_srv/bin/dasflex_mkroot $(PWD)/test_srv BUILD_HOST
 
 # Test importing DSDF files

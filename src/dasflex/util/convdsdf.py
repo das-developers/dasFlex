@@ -1520,6 +1520,13 @@ def makeInternal(fLog, dConf, sPath, sLocalId, lFilters = []):
 				if dOutType['version'] == '2':
 					if 'D2S_REDUCER' in dConf:
 						sReducer = dConf['D2S_REDUCER']
+				elif dOutType['version'] == '3':
+					# das3 sources get an averaging stage even if the
+					# server's config predates the setting.  Without one a
+					# das3 source could only be cached at full resolution,
+					# and a client asking for one minute averages would be
+					# sent everything.
+					sReducer = dConf.get('D3S_REDUCER', 'das3_bin_avgsec')
 
 			elif dOutType['type'] == 'qstream':
 				if 'QDS_REDUCER' in dConf:
@@ -1536,11 +1543,12 @@ def makeInternal(fLog, dConf, sPath, sLocalId, lFilters = []):
 			lBaseName.append({sF:'timeres', sA:['_','#[%s#@#]'%sResKey,'s']})
 	
 	# Cache Section #####################################
-	# Emits the schema webutil/cache.py solves over (design ledger D4/
-	# D6/D8 in co_notes/design_cache_system.md): blockSets as a list of
-	# {blocks, res} with one member per lookup coordinate, cacheSets as
-	# first-match-wins identity gates.  Coordinate roles are NOT stated
-	# here; the solver reads them from the interface coords (D10).
+	# Writes the cache settings that webutil/cache.py reads (described at
+	# the top of that file).  Each DSDF cacheLevel line becomes one entry
+	# of "blockSets", a block size and a resolution.  "cacheSets" lists the
+	# reader option strings that may be cached, first match wins.  Which
+	# query parameters carry the time range is not written here, the cache
+	# code reads that from the query interface in flex.json.
 	if 'cacheLevel' in dProps:
 
 		dCache = _getDict(dOut, 'cache')

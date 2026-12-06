@@ -57,6 +57,18 @@ LIB_PATH = "%(LIB_PATH)s"
 # Where to put log files.  You should probably pick an alternate location
 LOG_PATH = "%(LOG_DIR)s"
 
+# Where the programs this server runs put temporary files.  Before any
+# reader or format converter is started the server sets the environment
+# variable TMPDIR to this directory, and makes the directory if it is
+# missing.  The web server account must be able to write here.
+#
+# Some outputs are built as a complete file before they are sent, CDF for
+# one, so pick a disk with room for the largest downloads you expect.  The
+# system's /tmp is often small and a full /tmp can stall the whole machine.
+#
+# If this line is removed, the directory "tmp" under LOG_PATH is used.
+TMP_PATH = "%(LOG_DIR)s/tmp"
+
 # The URL to the das2_srv_cgilog program.  If this value doesn't
 # contain '//' then it is assumed to be relative to the path to the 
 # parent of the das2_srv_cgimain script.  If '//' is present it is 
@@ -190,12 +202,13 @@ CACHE_ROOT = "%(CACHE_DIR)s"
 #
 D2S_REDUCER = "das2_bin_avgsec"
 
-# Set a default cache reader.  Data source definitions can override this
-# setting by defining the following object in their internal.json file:
-#
-#  commands.das_cache_rdr
-#
-D2S_CACHE_RDR = "das2_cache_rdr"
+# The same for data sources whose reader writes das3 streams (das3Stream = 1
+# in the DSDF).
+D3S_REDUCER = "das3_bin_avgsec"
+
+# The program that reads data back out of the cache, for das2 and das3
+# sources alike.
+DAS_CACHE_RDR = "das3_cache_rdr"
 
 # Set a default delimited text values converter.  Data sources can override
 # this by defining the following object in their internal.json file:
@@ -219,6 +232,9 @@ DAS_CDF_CONVERTER = "das3_cdf"
 #  commands.das_text
 #
 D2S_TO_UTF8 = "das2_ascii"
+
+# The same for das v3 streams.
+D3S_TO_UTF8 = "das3_text"
 
 
 # Default QStream reducers and cache readers can be defined similar to
@@ -249,12 +265,16 @@ D2S_TO_UTF8 = "das2_ascii"
 # ALLOW_TEST_FROM = 127.0.0.1/8  ::1
 #ALLOW_TEST_FROM = 
 
-# Das2 CGI scripts can record jobs to be preformed later, such as building
-# data caches.  Since many CGI instances may be running at a single time a
-# distributed work queue broker is used to handling the task queue.  By 
-# default redis is the only broker supported.  If you don't want to allow
-# background tasks, or das2_svr_worker is not running then comment out the
-# setting below.
+# Background work.  When a query finds that cache blocks are missing, the
+# server answers it with the reader as usual and leaves a request to build
+# the blocks on a work queue.  The program dasflex_workd takes requests off
+# that queue and builds them; it has to be running for a cache to fill (see
+# etc/dasflex_workd.service.example).  The queue is kept in a redis server,
+# the only kind supported.
+#
+# To switch background work off, comment the setting below out.  Queries
+# are then never answered from blocks that do not exist yet, but nothing
+# new is built either.
 
 WORK_QUEUE_BROKER = redis
 
@@ -266,6 +286,11 @@ WORK_QUEUE_BROKER = redis
 #
 
 WORK_QUEUE_CONN = localhost:6379:0
+
+# How many requests dasflex_workd works on at the same time, unless it is
+# started with -n.  Each one runs a reader program.
+
+WORK_PROCESSES = 4
 
 # How long finished background task records are kept in the work queue
 # broker so that "what happened to my task?" can still be answered.  A

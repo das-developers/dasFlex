@@ -3,6 +3,7 @@
 import os
 import json
 from . import webio
+from .. import conf
 
 ##############################################################################
 def normalizeOpts(sParams):
@@ -132,38 +133,14 @@ def symWalk(fLog, sRoot, fileCallBack = None, dirCallBack = None, tData = None,
 ##############################################################################
 def parseKeyVal(fIn, cCmt='#'):
 	"""Pass an open file handle in, get a dictionary out.
-	Use codecs.open to read unicode files, and end a unicode string for the
-	comment character.
-	
-	Use the simple file() constructor to read ascii files.
-	
+
+	Kept for older callers; the parser is conf.parseLines(), which see.
+	The comment character argument was only ever '#' and is ignored.
+
 	Throws ValueError with a line number if there is a syntax problem in
 	the file.
 	"""
-	
-	# custom config reader, can improve with a lib later if someone wants to
-	dConf = {}
-	nLine = 0
-	for sLine in fIn:
-		nLine += 1
-		iComment = sLine.find(cCmt)
-		if iComment > -1:
-			sLine = sLine[:iComment]
-	
-		sLine = sLine.strip()
-		if len(sLine) == 0:
-			continue
-		
-		iEquals = sLine.find('=')
-		if iEquals < 1 or iEquals > len(sLine) - 2:
-			fIn.close()
-			raise ValueError(u"Error in %s line %d"%(fIn.name, nLine))
-		
-		sKey = sLine[:iEquals].strip()
-		sVal = sLine[iEquals + 1:].strip(' \t\v\r\n\'"')
-		dConf[sKey] = sVal
-	
-	return dConf
+	return conf.parseLines(fIn)
 
 ##############################################################################
 g_lTrue = ['1',u'1','true',u'true']
@@ -183,51 +160,7 @@ def isTrue(sVal, dDict=None):
 		
 	
 ############################################################################
-def envPathMunge(sEnvVar, sAdd, sAddSep=':'):
-
-	if sAdd == None or len(sAdd.strip()) == 0:
-		return
-	
-	lAdd = sAdd.split(sAddSep)
-	
-	if sEnvVar in os.environ:
-		lPath = os.environ[sEnvVar].split(os.pathsep)
-	
-		for i in range(len(lAdd)-1, -1, -1):
-			sAdd = lAdd[i]
-			if sAdd not in lPath:
-				lPath.insert(0, sAdd)
-	else:
-		lPath = lAdd
-		
-	os.environ[sEnvVar] = os.pathsep.join(lPath)	
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+# Setting up the environment that reader programs are started in.  The
+# code is in the shared conf module because the work daemon does the same.
+envPathMunge = conf.envPathMunge
+envTmpDir = conf.envTmpDir

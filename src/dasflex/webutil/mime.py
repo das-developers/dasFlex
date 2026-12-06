@@ -4,52 +4,20 @@ import json
 
 from . import webio
 from . import errors as E
+from .. import conf
 
 # ########################################################################## #
 
 def stripCppComments(sPath):
-	lLines = []
-	
-	fIn = open(sPath, encoding='UTF-8')
-	for sLine in fIn:
-		sLine = sLine.strip()
-		# Walk the line, if we are not in quotes and see '//' ignore everything
-		# from there to the end
-		iQuote = 0
-		iComment = -1
-		n = len(sLine)
-		for i in range(n):
-			if sLine[i] == '"': 
-				iQuote += 1
-				continue
-			if sLine[i] == '/' and (i < n-1) and (sLine[i+1] == '/') \
-				and (iQuote % 2 == 0):
-				iComment = i
-				break;
-					
-		if iComment > -1:
-			sLine = sLine[:iComment]
-			sLine = sLine.strip()
-			
-		lLines.append(sLine)
-
-	sData = '\n'.join(lLines)
-	
-	fIn.close()
-
-	return sData
+	"""See conf.stripJsonComments, this is the older name for it"""
+	return conf.stripJsonComments(sPath)
 
 def loadCommentedJson(sPath):
-	"""Read a commented Json file
+	"""Read a JSON file that may contain // comments.
 
-	Pre-parse a *.json file removing all C++ style commets, '//', and then
-	build a dictionary using the standard json.loads function.
-
-	Returns (dict): A dictionary object if the file exists and could be read
-		otherwise a ServerError is raised if basic parsing failed.
+	See conf.loadJson, this is the older name for it.
 	"""
-	sData = stripCppComments(sPath)
-	return json.loads(sData)
+	return conf.loadJson(sPath)
 
 # ######################################################################### #
 def load(dConf):

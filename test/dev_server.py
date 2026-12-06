@@ -45,7 +45,7 @@ g_lRoutes = [
 g_dCfg = {'conf':None, 'python':sys.executable}
 
 
-def derivedConf(sBaseConf, sOutDir, sUrl):
+def derivedConf(sBaseConf, sOutDir, sUrl, sQueue=None):
 	"""Copy a server config, re-pointing it at the source tree.
 
 	The scripts put every MODULE_PATH directory at the front of sys.path, in
@@ -64,7 +64,14 @@ def derivedConf(sBaseConf, sOutDir, sUrl):
 		# Without a log directory requests are logged to this terminal and
 		# the log viewer has nothing to show.
 		'LOG_PATH':      '"%s"'%pjoin(sOutDir, 'log'),
+		# Follows the log directory, the base config names test_srv's
+		'TMP_PATH':      '"%s"'%pjoin(sOutDir, 'log', 'tmp'),
+		# A cache per port as well.  Cached blocks do not depend on the
+		# port, but a test that expects an empty cache should get one.
+		'CACHE_ROOT':    '"%s"'%pjoin(sOutDir, 'cache'),
 	}
+	if sQueue:
+		dOver['WORK_QUEUE_CONN'] = sQueue
 	os.makedirs(pjoin(sOutDir, 'log'), exist_ok=True)
 
 	lOut = []
@@ -317,6 +324,9 @@ def main():
 	psr.add_argument('-w', '--wsgi', action='store_true',
 		help="run the server as a WSGI application inside this process "
 		     "instead of starting a CGI script for each request")
+	psr.add_argument('-q', '--queue', metavar='HOST:PORT:DB',
+		help="redis connection for the work queue, in place of the one in "
+		     "the config.  Tests use a database number of their own.")
 	opts = psr.parse_args()
 
 	if not os.path.isfile(opts.config):
@@ -329,7 +339,7 @@ def main():
 	else:
 		# One work area per port, since the port is part of every catalog URL
 		sWork = pjoin(g_sProjDir, 'tmp', 'dev_server', str(opts.port))
-		g_dCfg['conf'] = derivedConf(opts.config, sWork, sUrl)
+		g_dCfg['conf'] = derivedConf(opts.config, sWork, sUrl, opts.queue)
 		sCat = pjoin(sWork, 'catalog')
 		if opts.rebuild and os.path.isdir(sCat):
 			shutil.rmtree(sCat)
