@@ -297,16 +297,30 @@ def main():
 		os.makedirs(dRep['CAT_DIR'], 0o775, True)
 
 	sConfFile = pjoin(dRep['ETC_DIR'], 'dasflex.conf')
-	print(
-'''DasFlex root directory minimally initialized. Insure that:
-   
-    SetEnv DASFLEX_CONFIG %s
+	sBin = dname(sys.executable)
 
-is set in your Apache configuration for the server's URL.  An example
-configuration for running under mod_wsgi was written to:
+	print('''
+DasFlex root directory minimally initialized.  Next:
 
-    %s
-'''%(sConfFile, pjoin(dRep['WSGI_DIR'], 'apache.conf.example')))
+1. Edit
+      %s
+   Set SERVER_URL first, catalog entries keep the address the server has
+   when they are imported.
+'''%sConfFile)
+
+	if opts.bExamples:
+		print('''2. Import the example data sources, they are not in the catalog yet:
+      %s -I -c %s -d %s
+      %s %s
+'''%(pjoin(sBin, 'dasflex_cadd'), sConfFile, pjoin(sRoot, 'dsdf'),
+		     pjoin(sBin, 'dasflex_cupdate'), sConfFile))
+
+	print('''%d. Connect Apache.  An example configuration for mod_wsgi was written to
+      %s
+   Whichever way Apache runs the server, it has to be given
+      SetEnv DASFLEX_CONFIG %s
+'''%(3 if opts.bExamples else 2,
+	     pjoin(dRep['WSGI_DIR'], 'apache.conf.example'), sConfFile))
 	return 0
 
 # ########################################################################### #

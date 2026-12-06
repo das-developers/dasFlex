@@ -25,8 +25,7 @@ which are common in space-physics research.
 When a request for data is received, dasFlex inspects the HTTP GET URL against
 local data source definitions and solves for the commands needed to
 produced the desired output.  The command pipeline is then excuted and output
-is transmitted to the client as an HTTP body, or as part of a WebSocket communication
-session.
+is transmitted to the client as an HTTP body.
 
 DasFlex runs behind Apache in either of two ways, from the same code:
 
@@ -70,10 +69,8 @@ To build from source, or to install some other way, see
 To setup a server root area run `dasflex_mkroot`.
 ```bash
 $ROOT/venv/bin/dasflex_mkroot -h                  # View help text first
-
-$ROOT/venv/bin/dasflex_mkroot $ROOT "My_Srv"    # Adjust ID as desired
-
-$ROOT/venv/bin/dasflex_mkroot -n $ROOT "My_Srv" # (Alt) use -n to skip examples
+$ROOT/venv/bin/dasflex_mkroot $ROOT "My_Srv"      # Adjust ID as desired
+$ROOT/venv/bin/dasflex_mkroot -n $ROOT "My_Srv"   # (Alt) use -n to skip examples
 ```
 
 The only file that the server programs need to know about is `dasflex.conf`. 
@@ -82,14 +79,54 @@ Feel free to break-up and move directories as desired.  So long as `dasflex.conf
 is updated with the new locations, top-level programs will be able to find all
 the necessary server components.
 
-After the server root has been created, customize `dasflex.conf`.  Starting with
-the SERVER_NAME, SERVER_ID settings.
+### Edit dasflex.conf
+
+After the server root has been created, edit `$ROOT/etc/dasflex.conf`.  The
+file explains each setting; these are the ones to look at first:
+```ini
+SITE_TITLE     = "My Org"          # Shown on every page
+SERVER_NAME    = "My_Srv"          # A nicer name for this server
+SERVER_ID      = "my_srv"          # Marks this server's lines in logs
+
+# The public addresses of the server and of its activity log viewer.
+# They must match the URLs chosen in the Apache configuration below.
+SERVER_URL     = "https://my.site.org/das/server"
+VIEW_LOG_URL   = "https://my.site.org/das/log"
+
+# Who to contact about this server
+CONTACT_EMAIL  = "someone@my.site.org"
+CONTACT_URL    = "https://my.site.org/~someone/"
+
+LOG_PATH       = "/var/www/dasflex/log"   # Must be writable by Apache
+VIEW_LOG_ALLOW = 127.0.0.1 ::1            # May view anyone's activity log
+
+# The data source named in the front page's sample code.  Pick one that
+# everyone may read.
+SAMPLE_SOURCE  = examples/spectra
+```
+Set `SERVER_URL` before importing any data sources.  Catalog entries keep
+the address the server had when they were imported, so if it changes later
+they have to be imported again.
+
+### Import the example data sources
+
+Unless `-n` was given, `dasflex_mkroot` placed a few example data source
+definitions (DSDF files) and their reader programs in `$ROOT/dsdf/Examples`.
+They are not part of the server's catalog until they are imported:
+```bash
+$ROOT/venv/bin/dasflex_cadd -I -c $ROOT/etc/dasflex.conf -d $ROOT/dsdf
+$ROOT/venv/bin/dasflex_cupdate $ROOT/etc/dasflex.conf
+```
+Your own data sources are added the same way, see
+[docs/GettingStarted.md](docs/GettingStarted.md).
+
+### Make a log directory
 
 You'll need a logging area that's writable by Apache.
 ```bash
-sudo mkdir $ROOT/log          # Also set 'LOG_PATH' in dasflex.conf
-sudo chown apache $ROOT/log   # Rocky
-sudo chown www-data $ROOT/log # Debian
+sudo mkdir $ROOT/log             # Also set 'LOG_PATH' in dasflex.conf
+sudo chown apache $ROOT/log      # RHEL
+sudo chown www-data $ROOT/log    # Debian
 ```
 
 ## Configure Apache - mod_wsgi
@@ -104,16 +141,29 @@ server root and python environment already filled in, to:
 ```
 $ROOT/wsgi/apache.conf.example
 ```
-Copy it into Apache's configuration directory (`/etc/httpd/conf.d/` on Rocky,
+Copy it into Apache's configuration directory (`/etc/httpd/conf.d/` on RHEL,
 `/etc/apache2/conf-available/` on Debian) and read through the comments.  The
 points that matter most:
 
-* **mod_wsgi must be built for the python version dasFlex runs under.**
-  Distribution packages are named for it, for example `python3.12-mod_wsgi`
-  on Rocky, and Apache can load only one of them.  If there is no package
-  for your python, `pip install mod_wsgi` in the virtual environment builds
-  one (the Apache development package is needed), and
-  `mod_wsgi-express module-config` prints the `LoadModule` line to use.
+* **mod_wsgi must be built for the python version dasFlex runs under**,
+  that is, the python the virtual environment was made with.  Apache can
+  load only one mod_wsgi.
+  ```bash
+  # RHEL and relatives: one package per python version, pick yours
+  sudo dnf install python3.12-mod_wsgi   # or python3.11-mod_wsgi, or
+                                         # python3-mod_wsgi for /usr/bin/python3
+
+  # Debian and Ubuntu: one package, built for the system's python3
+  sudo apt install libapache2-mod-wsgi-py3
+  ```
+  If there is no package for your python, build one in the virtual
+  environment.  That needs a compiler and the Apache development files:
+  ```bash
+  sudo dnf install gcc httpd-devel python3.12-devel       # RHEL
+  sudo apt install build-essential apache2-dev python3-dev   # Debian
+  $ROOT/venv/bin/python -m pip install mod_wsgi
+  $ROOT/venv/bin/mod_wsgi-express module-config   # prints the LoadModule line
+  ```
 
 * **`processes=` is the number of downloads that can run at once.**  A data
   stream holds one process until it is finished, further requests wait in
@@ -146,7 +196,7 @@ each time.  Use it where mod_wsgi can't be installed.
 
 Apache configurations vary widely by Linux distribution and personal taste.
 The following procedure is provided as an example and has been tested on
-Rocky Linux 9.  It assumes you're using a python virtual environment to host
+RHEL 9 (Rocky Linux 9).  It assumes you're using a python virtual environment to host
 the main server scripts.
 
 In the root of your SSL server, or in a `<VirtualHost>` section:
@@ -189,15 +239,9 @@ For security the log end-point shouldn't be open to the world, hence the `<LOG_I
 
 ## Finish up, either way
 
-The server needs to know its external URLs for generating links.  Set these
-entries in your `dasflex.conf` to match the URLs chosen in the Apache
-configuration:
-```ini
-SERVER_URL   = "https://my.site.org/das/server"
-VIEW_LOG_URL = "https://my.site.org/das/log"
-```
-
-Then trigger a re-read of the Apache's configuration data:
+Check that `SERVER_URL` and `VIEW_LOG_URL` in your `dasflex.conf` match the
+URLs chosen in the Apache configuration, then trigger a re-read of Apache's
+configuration data:
 
 ```bash
 $ sudo systemctl restart httpd.service
@@ -263,75 +307,3 @@ start with [docs/GettingStarted.md](docs/GettingStarted.md).
 
 All code in the examples directory (not including the temporary pycdf subdirectory)
 is release under the UNLICENSE and may be used without restrictions of any kind.
-
-
-## Experimental Feature: WebSocket support
-
-> **NOTE** WebSocket support is still in development and has only been used
-> for bench testing.  It is not installed as a command.  The daemon module
-> ships with the package and is started with
-> `python -m dasflex.scripts.websocd`, written below as **dasflex_websocd**.
-> It does not check passwords, so do not use it for restricted data sources.
-
-The dasFlex server includes a websocket daemon for communicating with real-time
-data sources.  This is not needed for standard server functionality, but it is
-very useful for supporting hardware development, since technicians want to see 
-instrument data immediately.  The assumption in the instructions below is that 
-Apache will serve as the front door to the included **dasflex_websocd** daemon and
-will handle encryption/decription.  The websocket daemon will only listen to the
-local host and all backend communication between Apache and dasflex_websocd will
-be unencrypted.
-
-First add the trio-websocket package to your server virutal environment:
-
-```bash
-$ /var/www/dasflex/venv/bin/python -m pip install trio_websocket
-```
-
-Next, make sure mode the following apache modules are enabled:
-```bash
-a2enmod proxy proxy_wstunnel proxy_http rewrite
-```
-For RHEL-like systems, check the conf files in `/etc/httpd/conf.modules.d`.
-
-Second in your applicable SSL server add the following.  If you're using 
-the default SSL server on Ubuntu the file is located at `/etc/apache2/sites-enabled/default-ssl.conf`
-or for RHEL, `/etc/httpd/conf.d/ssl.conf`.
-```
-<Location "/dasws/" >
-  RewriteEngine on
-  RewriteRule ^ - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
-  ProxyPreserveHost on
-  ProxyPass "ws://localhost:52242/dasws/"
-  ProxyPassReverse "ws://localhost:52242/dasws/"
-</Location>
-```
-Here the value ws://localhost:52242/dasws/ should be whatever you've specifed 
-for the `WEBSOCKET_URI` in your **dasflex.conf** file.
-
-A client program is included for testing your websocket server.  An example of
-running it for the included spectra example would be:
-```
-$ python3 dasflex/test/ws_test_client.py \
-   wss://localhost/dasws/examples/spectra/flexRT \
-   read.time.min=1979-03-01T12:26:11 \
-   read.time.max=1979-03-01T12:29:24 \
-   format.serial=text
-```
-
-The websock server should run as the same user as the regular CGI server.  This
-is critical because the log to the same files.  That bears reapeating:
-
-> **NOTE** Run dasflex_websocd as the apache user on your system.
-
-To do this the following command will work work on Debian and derivitives:
-```bash
-sudo su -s /usr/bin/bash -c "/path/to/venv/bin/python -m dasflex.scripts.websocd 127.0.0.1 52242 -D /path/to/log/websock.pid" www-data
-```
-The user account on Rocky Linux is different, but otherwise the command is the 
-same.  A system-d unit file will be created as time permits.
-
-To stop your server send **SIGINT** to the runing daemon
-```bash
-sudo kill -INT $(cat /path/to/log/websock.pid)
-```

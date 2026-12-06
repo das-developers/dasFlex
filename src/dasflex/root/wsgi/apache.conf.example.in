@@ -2,7 +2,7 @@
 #
 # Copy this file into Apache's configuration directory and adjust it:
 #
-#    /etc/httpd/conf.d/dasflex.conf            Rocky, RHEL, Fedora
+#    /etc/httpd/conf.d/dasflex.conf            RHEL, Fedora
 #    /etc/apache2/conf-available/dasflex.conf  Debian, Ubuntu (then a2enconf)
 #
 # If your site uses <VirtualHost> sections, the WSGIDaemonProcess line can
@@ -12,8 +12,9 @@
 #
 #    %(PY_HOME)s
 #
-# Distribution packages are named for the version they are built for, for
-# example python3.12-mod_wsgi.  Apache can only load one of them.
+# RHEL names its packages for the version they are built for, for example
+# python3.12-mod_wsgi.  Debian has one, libapache2-mod-wsgi-py3, built for
+# the system's python3.  Apache can only load one mod_wsgi.
 
 # ---------------------------------------------------------------------------
 # The pool of server processes

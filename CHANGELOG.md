@@ -3,13 +3,13 @@
 Notable changes to dasFlex.  Newest first.  This is a summary for people
 who run a server, not a full history; `git log` has the rest.
 
-## 0.2.0 (not yet released)
+## [0.2.0] - 2026-12-06
 
 Changes since [v0.1.0](https://github.com/das-developers/dasFlex/tree/v0.1.0).
 
 Restores what the python server could do before its standard library
-pieces were retired, and gives the pages a new look.  Still CGI under
-Apache, still form based.
+pieces were retired, gives the pages a new look, and adds a second way to
+run under Apache: mod_wsgi, beside CGI.  Still form based.
 
 ### Running under mod_wsgi
 
@@ -35,6 +35,8 @@ Apache, still form based.
 
 ### Check after upgrading
 
+- das3py 3.0.9 or later is required.  It is the first version with
+  packages on PyPI for Linux, macOS and Windows alike.
 - `/debug` is off.  Set `ENABLE_DEBUG = true` to get it back; it then only
   answers the addresses in `ALLOW_DEBUG_FROM`.  It used to accept any
   login at all.
@@ -84,6 +86,9 @@ Apache, still form based.
 - A failure after CSV, CDF or other non-das output has begun no longer
   adds das packets to the end of it.
 - `dasflex_mkroot` could not create a new server root.
+- `dasflex_mkroot` left a new server with an empty catalog and no word on
+  why.  It now ends by listing what to do next, including the two commands
+  that import the example data sources.
 - URLs the server makes for itself left out the port for https on a port
   other than 443.
 - The activity log viewer showed request text without escaping it.

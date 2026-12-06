@@ -16,7 +16,7 @@ depends on:
 
 1. Python >= 3.9.  This is the oldest Python that has das3py packages on
    PyPI.
-2. [das3py](https://github.com/das-developers/das3py) >= 3.0.6.  It is
+2. [das3py](https://github.com/das-developers/das3py) >= 3.0.9.  It is
    installed from PyPI automatically along with dasFlex, unless you supply a
    local build.
 3. [das2C](https://github.com/das-developers/das2C) >= 3.0.  This provides
@@ -28,7 +28,7 @@ depends on:
    The Python client (redis-py) is installed automatically along with
    dasFlex.
 
-System packages for Rocky Linux 9 and similar:
+System packages for RHEL 9 and similar:
 ```bash
 $ sudo dnf install git gcc make curl expat-devel fftw-devel openssl-devel python3-devel
 $ sudo dnf install httpd redis
@@ -208,6 +208,12 @@ root; any other account is fine.
 $ sudo chown -R root:root $PREFIX
 $ sudo chown $LOGNAME $PREFIX/cache   # i.e. any non-apache, non-root account
 ```
+
+## Experimental features
+
+A WebSocket daemon for real-time data sources ships with the package but is
+not installed as a command and may never be finished.  What exists is
+described in [websocket.md](websocket.md).
 
 ## Other ways to install
 
