@@ -1,4 +1,6 @@
-# dasFlex server
+![dasFlex Server Logo](src/dasflex/root/static/dasflex_lockup.png)
+
+## A multi-format space-physics data server
 
 [Das](https://das2.org) servers typically provide data relevant to space
 plasma and magnetospheric physics research.  To retrieve data, an HTTP GET
