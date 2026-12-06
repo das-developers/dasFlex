@@ -1,0 +1,108 @@
+{
+	"upload_type": "software",
+	"title": "dasFlex",
+	"description": "<p>dasFlex is a multi-format data stream server for space plasma physics data from planetary and heliophysics missions, and ground-based low-frequency radio astronomy data.  It is a middleware layer between server-side readers, which stream full-resolution data to standard output, and remote clients such as Autoplot, SPEDAS, SDDAS, das3py, das3mat, das3js and das2C programs.  Replies are das streams version 2 or 3, CSV or CDF, and data sources are published through a federated catalog.  dasFlex was forked from das2py-server, developed since 2013, which continues under its own name for existing deployments.</p><p>Since October 2026, most new code, tests and documentation in dasFlex were drafted by AI models (Anthropic Claude) at the direction of C. Piker, who set the design and interfaces, reviewed every change, directed revisions, edited the result, and is responsible for all of it.  The model and version are recorded per commit in <code>Developed-with:</code> git trailers.</p>",
+	"creators": [
+		{
+			"name": "Piker, Chris",
+			"affiliation": "University of Iowa",
+			"orcid": "0000-0002-0075-4705"
+		}
+	],
+	"contributors": [
+		{
+			"name": "Steele, Kevin",
+			"affiliation": "University of Iowa",
+			"type": "ProjectMember"
+		},
+		{
+			"name": "Cecconi, Baptiste",
+			"affiliation": "Observatoire de Paris",
+			"orcid": "0000-0001-7915-5571",
+			"type": "Other"
+		},
+		{
+			"name": "Granroth, Larry",
+			"affiliation": "University of Iowa",
+			"orcid": "0000-0001-6645-7722",
+			"type": "Supervisor"
+		},
+		{
+			"name": "Kurth, William S.",
+			"affiliation": "University of Iowa",
+			"orcid": "0000-0002-5471-6202",
+			"type": "Supervisor"
+		},
+		{
+			"name": "Miles, David M.",
+			"affiliation": "University of Iowa",
+			"orcid": "0000-0002-4714-5966",
+			"type": "Supervisor"
+		},
+		{
+			"name": "Roy J. Carver Charitable Trust",
+			"type": "Sponsor"
+		},
+		{
+			"name": "Department of Physics & Astronomy, University of Iowa",
+			"type": "HostingInstitution"
+		}
+	],
+	"license": "gpl-3.0-only",
+	"keywords": [
+		"das2",
+		"das3",
+		"planetary science",
+		"heliophysics",
+		"space physics",
+		"radio astronomy",
+		"magnetosphere",
+		"data server",
+		"web services",
+		"CDF",
+		"federated catalog"
+	],
+	"notes": "Development of dasFlex was supported by NASA through the Cassini RPWS, Mars Express MARSIS/AIS, Juno Waves, Voyager PWS, and TRACERS Science Operations Center efforts at the University of Iowa.  We acknowledge the use of the Space Physics Data Repository at The University of Iowa supported by the Roy J. Carver Charitable Trust.",
+	"related_identifiers": [
+		{
+			"identifier": "https://das2.org",
+			"relation": "isDocumentedBy",
+			"resource_type": "publication-softwaredocumentation"
+		},
+		{
+			"identifier": "10.5281/zenodo.3588534",
+			"relation": "isDocumentedBy",
+			"resource_type": "publication-technicalnote"
+		},
+		{
+			"identifier": "10.1002/essoar.10500359.1",
+			"relation": "isDescribedBy",
+			"resource_type": "publication-preprint"
+		},
+		{
+			"identifier": "https://github.com/das-developers/das2py-server",
+			"relation": "isDerivedFrom",
+			"resource_type": "software"
+		},
+		{
+			"identifier": "https://github.com/das-developers/das2C",
+			"relation": "requires",
+			"resource_type": "software"
+		},
+		{
+			"identifier": "https://github.com/das-developers/das3py",
+			"relation": "requires",
+			"resource_type": "software"
+		},
+		{
+			"identifier": "https://github.com/das-developers/das3mat",
+			"relation": "references",
+			"resource_type": "software"
+		},
+		{
+			"identifier": "https://github.com/das-developers/das3js",
+			"relation": "references",
+			"resource_type": "software"
+		}
+	]
+}

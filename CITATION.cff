@@ -1,0 +1,54 @@
+cff-version: 1.2.0
+message: "If you use dasFlex in your work, please cite it as below."
+title: "dasFlex"
+type: software
+abstract: >-
+  dasFlex is a multi-format data stream server for space plasma physics
+  data from planetary and heliophysics missions, and ground-based
+  low-frequency radio astronomy data.  It is a middleware layer between
+  server-side readers, which stream full-resolution data to standard
+  output, and remote clients such as Autoplot, SPEDAS, SDDAS, das3py,
+  das3mat, das3js and das2C programs.  Replies are das streams version 2
+  or 3, CSV or CDF, and data sources are published through a federated
+  catalog.
+  dasFlex was forked from das2py-server, developed since 2013, which
+  continues under its own name for existing deployments.
+
+  Since October 2026, most new code, tests and documentation in dasFlex
+  were drafted by AI models (Anthropic Claude) at the direction of
+  C. Piker, who set the design and interfaces, reviewed every change,
+  directed revisions, edited the result, and is responsible for all of
+  it.  The model and version are recorded per commit in Developed-with:
+  git trailers.
+# Order is citation order.  CFF has no contributor slot; contributors are
+# listed only in .zenodo.json.
+authors:
+  - family-names: Piker
+    given-names: Chris
+    affiliation: "University of Iowa"
+    orcid: "https://orcid.org/0000-0002-0075-4705"
+repository-code: "https://github.com/das-developers/dasFlex"
+url: "https://das2.org"
+# Single SPDX identifier: a CFF license list means "any one of these".
+# LICENSE is the GPL version 3 text with no "or later", hence -only.
+license: GPL-3.0-only
+keywords:
+  - das2
+  - das3
+  - planetary science
+  - heliophysics
+  - space physics
+  - radio astronomy
+  - magnetosphere
+  - data server
+  - web services
+  - CDF
+  - federated catalog
+# Zenodo NOTE: while .zenodo.json exists, Zenodo ignores this file and takes
+# its record metadata from .zenodo.json alone.  This file still drives
+# GitHub's "Cite this repository" button, so keep the two in step.  Zenodo
+# takes the version from the release tag.  Tags v0.1.0 and v0.2.0 predate
+# the Zenodo hook and get no DOI; the first GitHub Release does.
+# version: 0.3.1
+# date-released: YYYY-MM-DD
+# doi: 10.5281/zenodo.NNNNNNN
