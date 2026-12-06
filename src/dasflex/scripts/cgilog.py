@@ -2,12 +2,9 @@
 
 import os
 import re
-import cgi
 import sys
 import os.path
 from os.path import join as pjoin
-
-import cgitb;
 
 ##############################################################################
 # Browser identification for use before util modules are loaded, after they 
@@ -72,8 +69,6 @@ def preLoadError(sOut):
 	
 	if bClientIsBrowser:
 		pout("Content-Type: text/plain; charset=utf-8\r\n\r\n")
-		cgitb.enable(format='text')
-		
 		pout(sOut)
 	else:
 		pout("Content-Type: text/vnd.das2.das2stream\r\n\r\n")
@@ -152,7 +147,7 @@ but any location readable by the web-server user account is sufficent.
 	
 	if 'LOG_PATH' not in dConf:
 		error(u"Can't locate das2 service log files, set the LOG_PATH "+\
-		       u"value in %s."%(g_sConfPath))
+		       u"value in %s."%(sConfPath))
 		return 13
 
 	
@@ -163,21 +158,32 @@ but any location readable by the web-server user account is sufficent.
 
 	# TODO: filter type content
 
-	form = cgi.FieldStorage()
-	
-	if 'type' in form:
-		sType=form["type"].value
-	else:
-		sType="das2"
+	form = U.webio.QueryForm()
 
+	sType = form.getfirst('type', 'das2')
+	sClient = os.environ.get("REMOTE_ADDR", '')
+	ip = form.getfirst('ip', sClient)
 
-	if "ip" in form:
-		ip=form["ip"].value
-	else:
-		ip=os.environ["REMOTE_ADDR"]
+	# Both values become part of a log file name, so they may hold nothing
+	# that could step out of the log directory or name some other file.
+	if (not re.fullmatch(r'[A-Za-z0-9]{1,16}', sType)) or \
+	   (not re.fullmatch(r'[0-9A-Fa-f:.]{2,45}', ip)):
+		pout("Status: 400 Bad Request\r\n")
+		error(u"Bad log type or address")
+		return 14
+
+	# Anyone may look at, and clear, the record of their own requests.  It
+	# is how users see why a query failed.  Another address's record is for
+	# the hosts in VIEW_LOG_ALLOW only.
+	if ip != sClient:
+		fLog = U.webio.DasLogFile()
+		if not U.auth.authByAddress(fLog, sClient, dConf.get('VIEW_LOG_ALLOW', '')):
+			pout("Status: 403 Forbidden\r\n")
+			error(u"Viewing the activity of other addresses is not allowed from %s"%sClient)
+			return 15
 
 	if 'action' in form:
-		if form['action'].value == 'deleteAll':
+		if form.getfirst('action') == 'deleteAll':
 			deleteAll(dConf['LOG_PATH'], sType,ip)
 			
 			if "ip" in form:
@@ -249,7 +255,7 @@ but any location readable by the web-server user account is sufficent.
 	</div>
 	<div class="hdr_right">
 		<a href="https://das2.org">
-		<img src="%(main-script)s/static/das2logo_rv.png" alt="Das2" width="80" height="80">
+		<img src="%(main-script)s/static/dasflex_rv.png" alt="das3 dasFlex" width="64" height="64">
 		</a>
 	</div>
 	<br> <br>

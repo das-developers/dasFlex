@@ -30,6 +30,20 @@ import math as M
 import das3 as D
 
 ##############################################################################
+# das2.2 stream framing.  A header packet is a tag of the form [NN], a six
+# digit byte count, then that many bytes of XML.  A data packet is the tag
+# :NN: followed by one fixed length record laid out as its header said.
+
+def sendHdr22(fOut, nPktId, sXml):
+	xXml = sXml.encode('utf-8')
+	fOut.buffer.write(("[%02d]%06d"%(nPktId, len(xXml))).encode('ascii'))
+	fOut.buffer.write(xXml)
+
+def sendData22(fOut, nPktId, sRecord):
+	fOut.buffer.write((":%02d:"%nPktId).encode('ascii'))
+	fOut.buffer.write(sRecord.encode('ascii'))
+
+##############################################################################
 def getLogVec(nX, iX, nY, rZmin, rZmax):
 	"""make a gausian smeared sign wave that oscillates twice from iBeg to iEnd
 	and logrithmically covers rZmin to rZmax. 
@@ -70,9 +84,8 @@ def sendHdr(dtBeg, dtEnd, fOut):
 	rInterpWidth = rSec/200
 
 	# First header is always the stream header, send an interpolation with
-	buf = D.DasHdrBuf(0)
-	buf.add(u'<stream version="2.2">\n')
-	buf.add(u'''  <properties
+	sendHdr22(fOut, 0, u'''<stream version="2.2">
+  <properties
     Datum:xTagWidth="%.3g s"
     double:zFill="-1.0"
     String:title="Das 2.2 Server Test Data!c(Looks like your server works)"
@@ -85,24 +98,19 @@ def sendHdr(dtBeg, dtEnd, fOut):
 </stream>
 '''%rInterpWidth)
 	
-	buf.send(fOut)
-	
 	lYTags = [1]*100
 	for i in range(0,100):
 		lYTags[i] = "%.4g"%(pow(10, (3*i)/100.0) + 66.0)
 	
 	sYTags = ', '.join(lYTags)
 	
-	buf = D.DasHdrBuf(1)
-	buf.add(u'''<packet>
+	sendHdr22(fOut, 1, u'''<packet>
   <x type="time24" units="us2000"></x>
   <yscan name="lfr_lo_e" type="ascii11" nitems="100" yUnits="Hz" zUnits="V**2 m**-2 Hz**-1"
          yTags="%s">
   </yscan>
 </packet>
 '''%sYTags)
-
-	buf.send(fOut)
 	
 
 ##############################################################################
@@ -160,18 +168,16 @@ def main(argv):
 		else:
 			lVec = getLogVec(300, iX, 100, -18.0, -6.0)
 	
-		buf = D.DasPktBuf(1)
-		buf.add(dt.round(dt.MILLISEC))
-		buf.add(" ")
-		
+		# time24: 23 characters of time and a space; ascii11: ten of value
+		# and a separator, the last separator being the newline
+		lRec = [dt.round(dt.MILLISEC), " "]
 		for iY in range(0, 100):
 			if iY < 99:
-				buf.add("%10.3e "%lVec[iY])
+				lRec.append("%10.3e "%lVec[iY])
 			else:
-				buf.add("%10.3e\n"%lVec[iY])
-				
-		buf.send(sys.stdout)
-		
+				lRec.append("%10.3e\n"%lVec[iY])
+		sendData22(sys.stdout, 1, ''.join(lRec))
+
 	return 0
 
 	

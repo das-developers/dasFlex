@@ -222,6 +222,12 @@ is release under the UNLICENSE and may be used without restrictions of any kind.
 
 ## Experimental Feature: WebSocket support
 
+> **NOTE** WebSocket support is still in development and has only been used
+> for bench testing.  It is not installed as a command.  The daemon module
+> ships with the package and is started with
+> `python -m dasflex.scripts.websocd`, written below as **dasflex_websocd**.
+> It does not check passwords, so do not use it for restricted data sources.
+
 The dasFlex server includes a websocket daemon for communicating with real-time
 data sources.  This is not needed for standard server functionality, but it is
 very useful for supporting hardware development, since technicians want to see 
@@ -275,7 +281,7 @@ is critical because the log to the same files.  That bears reapeating:
 
 To do this the following command will work work on Debian and derivitives:
 ```bash
-sudo su -s /usr/bin/bash -c "/path/to/dasflex_websocd 127.0.0.1 52242 -D /path/to/log/websock.pid" www-data
+sudo su -s /usr/bin/bash -c "/path/to/venv/bin/python -m dasflex.scripts.websocd 127.0.0.1 52242 -D /path/to/log/websock.pid" www-data
 ```
 The user account on Rocky Linux is different, but otherwise the command is the 
 same.  A system-d unit file will be created as time permits.

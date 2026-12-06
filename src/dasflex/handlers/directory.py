@@ -3,7 +3,7 @@
 import sys
 import codecs
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 
 from os.path import join as pjoin
@@ -25,13 +25,15 @@ g_sStdIntern = 'internal.json'
 # Helpers #
 
 def _errResponse(U, fLog, lHdrs, sResponse):
-	U.webio.pout("%s\r\n\r\n"%("\r\r".join(lHdrs)))
+	U.webio.pout("%s\r\n\r\n"%("\r\n".join(lHdrs)))
 	if sResponse:
 		U.webio.pout(sResponse)
 	return 3
 
 def _getUtcMod(sPath):
-	s = datetime.utcfromtimestamp(os.path.getmtime(sPath)).strftime('%Y-%m-%d %H:%M:%S')
+	s = datetime.fromtimestamp(
+		os.path.getmtime(sPath), timezone.utc
+	).strftime('%Y-%m-%d %H:%M:%S')
 	return "%s UTC"%s
 
 def _getSize(sPath):
@@ -224,7 +226,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 		'Access-Control-Allow-Origin: *',
 		'Access-Control-Allow-Methods: GET',
 		'Access-Control-Allow-Headers: Content-Type',
-		'Content-Type: text/html; charset=utf-8'
+		'Content-Type: text/html; charset=utf-8',
 		"Expires: now",
 	]
 

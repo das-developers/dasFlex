@@ -6,10 +6,6 @@ from os.path import join as pjoin
 
 import sys
 
-import cgi
-import cgitb
-cgitb.enable(format='text')
-
 # Stuff that might not work if server is mis-configured
 import xml.parsers.expat
 from lxml import etree
@@ -44,8 +40,6 @@ def errorExit(sOut):
 	
 	if bClientIsBrowser:
 		pout("Content-Type: text/plain; charset=utf-8\r\n\r\n")
-		cgitb.enable(format='text')
-		
 		pout(sOut)
 	else:
 		pout("Content-Type: text/plain; charset=utf-8\r\n\r\n")
@@ -63,7 +57,7 @@ def sendDisabled(fLog, dConf):
 <head></head>
 <body>
 	<h2>The das2 stream validation service is not enable for this server.</h2>
-	<p>Set <tt>ENABLE_VERIFY = true</tt> and possibly update <tt>VERIFY_FROM</tt>
+	<p>Set <tt>ENABLE_VALIDATOR = true</tt> and possibly update <tt>ALLOW_VALIDATE_FROM</tt>
 	in your <tt>dasflex.conf</tt> file to enable the stream verification service.</p>
 </body>
 </html>
@@ -75,48 +69,23 @@ def sendDisabled(fLog, dConf):
 
 def _preArticle(U, dConf, fLog, sTitle):
 	pout('Content-Type: text/html; charset=utf-8\r\n')
-	pout('<!DOCTYPE html>')
-	
-	dReplace = {"script":U.webio.getScriptUrl()}
-				
-	sScriptURL = U.webio.getScriptUrl()
+	U.page.head(dConf)
 
-	if 'STYLE_SHEET' in dConf:
-		sCssLink = "%s/static/%s"%(sScriptURL, dConf['STYLE_SHEET'])
-	else:
-		sCssLink = "%s/static/dasflex.css"%sScriptURL
-
-	if 'SITE_TITLE' in dConf:
-		sSiteId = dConf['SITE_TITLE']
-	else:
-		sSiteId = "Set SITE_TITLE in %s"%dConf['__file__']
-
-	pout('''<!DOCTYPE html>
-<html>
-<head>
-   <title>%s</title>
-   <link rel="stylesheet" type="text/css" media="screen" href="%s" />
-</head>
-'''%(sSiteId, sCssLink))
-	
 	pout('<body>')
 
-	U.page.header(dConf, fLog, sTitle)
-	
-	# Add side navigation bar to top level categories, need to put this in a
-	# libray call
+	# No banner: the sidebar carries the site name and logos (the True),
+	# and the page title is an ordinary heading.
 	pout('<div class="main">')
-	
-	U.page.sidenav(dConf, fLog)
-	
+
+	U.page.sidenav(dConf, fLog, True)
+
 	pout('<div class="article">')
+	pout('<h1>%s</h1>'%sTitle)
 
 
 def _postArticle(U, dConf, fLog):
 	# END Article Div, and Main DIV ######################################### #
-	pout('  </div>\n</div>\n') 
-	
-	U.page.footer(dConf, fLog)
+	pout('  </div>\n</div>\n')
 
 	pout('''</body>
 </html>''')
@@ -198,7 +167,6 @@ def validateFile(U, dConf, fLog, form):
 	fIn = formItem.file
 	
 	bStrict = False
-	sSchemaDir = '/space/html/das2/verify'
 	sExpect = None
 	sSchema = None
 	sStreamVer = None
@@ -325,8 +293,8 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 		dConf['ALLOW_VALIDATE_FROM'] = '127.0.0.1/8 ::1'
 
 	if ('REMOTE_ADDR' not in os.environ) or \
-		(not U.auth.addrInRange(fLog, os.environ['REMOTE_ADDR'], dConf['ALLOW_VALIDATE_FROM'])):
-		notFoundError(fLog, "/verify not found")
+		(not U.auth.authByAddress(fLog, os.environ['REMOTE_ADDR'], dConf['ALLOW_VALIDATE_FROM'])):
+		U.webio.notFoundError(fLog, "/verify not found")
 		return 0
 	
 	if not U.misc.isTrue('ENABLE_VALIDATOR', dConf):

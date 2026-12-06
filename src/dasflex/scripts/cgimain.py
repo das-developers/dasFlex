@@ -4,8 +4,6 @@ import sys
 
 #sys.stdout.write("Content-Type: text/plain; charset=utf-8\r\n\r\n")
 
-import cgi
-import cgitb
 import time
 import os.path
 import os
@@ -40,7 +38,7 @@ _g_BrowserAgent = ['firefox','explorer','chrome','safari','edge']
 #
 # server/  An introductory html page
 #   |
-#   |- hapi/  - Heliophysics API subsystem (if enabled)
+#   |- hapi/  - Reserved for a Heliophysics API subsystem
 #   |
 #   |- static/ - A blind directory (no output)
 #   |    |
@@ -125,14 +123,7 @@ g_dDefHandlers = {
 	#'HANDLE_SERVICES': 'dasflex.handlers.services',
 
 	# /verify the validation service from & action
-	'HANDLE_VERIFY': 'dasflex.handlers.verify',
-
-	# Helophysics API substem
-	'HANDLE_H_API_NONE':         'dasflex.h_api.root',
-	'HANDLE_H_API_CAPS':         'dasflex.h_api.caps',
-	'HANDLE_H_API_CATALOG' :     'dasflex.h_api.catalog',
-	'HANDLE_H_API_INFO':         'dasflex.h_api.info',
-	'HANDLE_H_API_DATA':         'dasflex.h_api.data'
+	'HANDLE_VERIFY': 'dasflex.handlers.verify'
 }
 
 ##############################################################################
@@ -159,8 +150,6 @@ def preLoadError(sOut):
 	
 	if bClientIsBrowser:
 		pout("Content-Type: text/plain; charset=utf-8\r\n\r\n")
-		cgitb.enable(format='text')
-		
 		pout(sOut)
 	else:
 		pout("Content-Type: text/vnd.das2.das2stream\r\n\r\n")
@@ -238,9 +227,6 @@ or run:
 	if 'SERVER_NAME' not in dConf:
 		dConf['SERVER_NAME'] = "Unknown"
 
-	if 'SITE_CATALOG_TAG' not in dConf:
-		dConf['SITE_CATALOG_TAG'] = "tag:unknown.site.org,2021"
-	
 	return dConf
 
 
@@ -399,7 +385,11 @@ but any location readable by the web-server user account is sufficent.
 		U.webio.flushOut()
 		return 0
 
-	form = cgi.FieldStorage()
+	try:
+		form = U.webio.QueryForm()
+	except U.webio.E.QueryError as e:
+		U.webio.queryError(fLog, str(e))
+		return 13
 
 	# Way up high, before anything Check the query parameters for obvious problems
 	if not U.misc.checkParams(fLog, form):  # check for obvious problems, 
@@ -489,28 +479,17 @@ but any location readable by the web-server user account is sufficent.
 			U.webio.queryError(fLog, "Bad server keyword.  Server must be "
 	   	      "[dataset|dsdf|logo|list|discovery|logo|id|peers]\n")
 					
-	# If the path starts with '/hapi' send requests to subsystem handlers
+	# The '/hapi' path stays reserved.  The HAPI handlers read DSDF files at
+	# request time and were not carried over to the JSON source catalog, they
+	# are parked in attic/h_api of the source distribution.  Answered here so
+	# the client is told why, instead of falling through to a missing handler.
 	elif sPathInfo.startswith('/hapi'):
-		sKey = "ENABLE_HAPI_SUBSYS"
-		if (sKey not in dConf) or (dConf[sKey].lower() not in ('true','yes','1')):
-			U.webio.queryError(fLog, u"Heliophysics API Subsystem not enabled, "+\
-			 u"contact the server administrator if this feature is needed")
-		
-		else: 
-			dTmp = {'/hapi/capabilities': 'HANDLE_H_API_CAPS',
-					'/hapi/catalog':      'HANDLE_H_API_CATALOG',
-					'/hapi/info':         'HANDLE_H_API_INFO',
-					'/hapi/data':         'HANDLE_H_API_DATA' }
-			for sKey in dTmp:
-				if sPathInfo.startswith(sKey):
-					sReqType = dTmp[sKey]
-					break
-					
-			# Fall back, just send info page
-			if sReqType is None:
-				sReqType = 'HANDLE_H_API_NONE'
-			
-			
+		U.webio.todoError(fLog,
+			u"The Heliophysics API subsystem is not available in this version "+\
+			u"of dasFlex"
+		)
+		return 15
+
 	# Handle DasFlex path oriented queries
 	else:
 		if sPathInfo in [None, '', '/']:

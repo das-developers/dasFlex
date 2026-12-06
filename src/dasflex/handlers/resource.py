@@ -14,19 +14,31 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	"""
 	
 	# Get files from either the static or catalog areas
-	if sPathInfo.startswith('/static/'):
-		sResource = sPathInfo.replace('/static/', '')
+	bStatic = sPathInfo.startswith('/static/')
+	if bStatic:
+		sResource = sPathInfo.replace('/static/', '', 1)
 		sFile = pjoin(dConf['RESOURCE_PATH'], sResource)
-		
-		U.webio.pout("Expires: %s\r\n"%U.webio.httpNextYear()) # long time-out for static
 
 	elif sPathInfo.startswith('/source/'):
-		sResource = sPathInfo.replace('/source/', 'root/')
+		sResource = sPathInfo.replace('/source/', 'root/', 1)
 		sFile = pjoin(dConf['DATASRC_ROOT'], sResource)
 
-	if not os.path.isfile(sFile):
-		U.webio.serverError(fLog, u"Resource '%s' doesn't exist"%sResource)
+		# internal.json sits beside the public nodes but holds the command
+		# lines, file system paths and authorization rules for a source.
+		# It is the server's own business, to a client it does not exist.
+		if bname(sFile).lower() == 'internal.json':
+			U.webio.notFoundError(fLog, u"Resource '%s' doesn't exist"%sPathInfo)
+			return 17
+	else:
+		U.webio.notFoundError(fLog, u"Resource '%s' doesn't exist"%sPathInfo)
 		return 17
+
+	if not os.path.isfile(sFile):
+		U.webio.notFoundError(fLog, u"Resource '%s' doesn't exist"%sPathInfo)
+		return 17
+
+	if bStatic:
+		U.webio.pout("Expires: %s\r\n"%U.webio.httpNextYear()) # long time-out for static
 		
 	# Handle our own mime types...
 	tRet = U.mime.getMimeByExt(sFile)
@@ -49,10 +61,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	U.webio.pout("Content-Type: %s\r\n"%sType)
 	U.webio.pout("\r\n")
 		
-	fIn = open(sFile, 'rb')
-	if sys.version_info[0] == 2:
-		sys.stdout.write(fIn.read())
-	else:
+	with open(sFile, 'rb') as fIn:
 		sys.stdout.buffer.write(fIn.read())
 	
 	return 0

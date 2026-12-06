@@ -6,6 +6,5 @@ Neither of which are suitable for responding to live web queries
 """
 
 from . import convdsdf
-from . import convjson
 from . import formats
 from . import catalog

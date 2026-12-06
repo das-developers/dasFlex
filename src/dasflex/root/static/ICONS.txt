@@ -1,0 +1,16 @@
+Icons for the program cards on the server's front page.
+
+These are the marks of other projects, shown to point visitors at programs
+that read this server.  They are not covered by the dasFlex license.
+
+icon_autoplot.png   The Autoplot logo, from https://autoplot.org (Logo96.png)
+                    with its black background made transparent.
+
+icon_jupyter.svg    The Jupyter logo mark, from https://jupyter.org, unaltered.
+                    Jupyter and its logo are trademarks, used under the
+                    project's trademark guidelines:
+                    https://jupyter.org/governance/trademarks.html
+
+No MATLAB logo is included, it may not be redistributed.  A site can name
+one with ICON_MATLAB in dasflex.conf.  Removing an icon file here brings
+back the plain stand-in drawing for that card.

@@ -1,6 +1,7 @@
 """Default request handler for running Das2 readers"""
 
 import sys
+import html
 import platform
 import os
 import json
@@ -32,7 +33,7 @@ def _localId(fLog, sPathInfo):
 
 	# Pop off the last item and use it as the form handling convertion (aka the
 	# actual source type)
-	if sLocalId.endswith('/'): sLocalId = sLocalId[-1]
+	if sLocalId.endswith('/'): sLocalId = sLocalId[:-1]
 
 	lLocalId = sLocalId.split('/')
 	if len(lLocalId) < 2:
@@ -62,7 +63,7 @@ def _getInternal(fLog, dConf, sPathInfo):
 
 	# Pop off the last item and use it as the form handling convention (aka the
 	# actual source type)
-	if sLocalId.endswith('/'): sLocalId = sLocalId[-1]
+	if sLocalId.endswith('/'): sLocalId = sLocalId[:-1]
 
 	lLocalId = sLocalId.split('/')
 	if len(lLocalId) < 2:
@@ -119,21 +120,26 @@ def _mkMsgBody(form, nCmdRet, bHdrSent):
 			U.webio.pout('Status: 500 Internal Server Error\r\n')
 
 		if U.webio.isBrowser():
-			U.webio.pout("Content-Type: text/html\r\n\r\n")
+			U.webio.pout("Content-Type: text/html; charset=utf-8\r\n\r\n")
 			bOutHtml = True
 		else:
-			U.webio.pout("Content-Type: text/plain\r\n\r\n")
+			U.webio.pout("Content-Type: text/plain; charset=utf-8\r\n\r\n")
 
+	# Everything shown below came from the client (URL, parameter names and
+	# values, the Referer header), so it is escaped before it goes into html.
 	sReferer = "the previous page"
-	if 'HTTP_REFERER' in os.environ:
-		sRef = os.environ['HTTP_REFERER']
+	sRef = os.environ.get('HTTP_REFERER', '')
+	if sRef.startswith(('http://', 'https://')):
+		sReferer = '<a href="%s">the previous page</a>'%html.escape(sRef, quote=True)
 	
 	if bOutHtml:
 
-		lParams = ['<li>URL = %s</li>'%(U.webio.getUrl()) ]
+		lParams = ['<li>URL = %s</li>'%html.escape(U.webio.getUrl()) ]
 		for sKey in form.keys():
 			if form[sKey].file: continue
-			lParams.append("<li>%s = %s </li>"%(sKey, form.getfirst(sKey, None)))
+			lParams.append("<li>%s = %s </li>"%(
+				html.escape(sKey), html.escape(str(form.getfirst(sKey, None)))
+			))
 
 		if nCmdRet == 0:
 			U.webio.pout('''

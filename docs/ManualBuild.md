@@ -190,8 +190,8 @@ $ sudo chown $LOGNAME $PREFIX
    $ $PREFIX/venv/bin/python -m pip install dasFlex/dist/dasflex-*.whl
    $ ls $PREFIX/venv/bin
    dasflex_cadd      dasflex_cgilog    dasflex_cgimain   dasflex_cupdate
-   dasflex_das2test  dasflex_mkroot    dasflex_queue     dasflex_todo
-   dasflex_websocd   das_cdfinfo       das_verify
+   dasflex_das2test  dasflex_mkroot    dasflex_queue
+   das_cdfinfo       das_verify
    # Among a few other items
    ```
 

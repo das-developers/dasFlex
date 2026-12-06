@@ -29,6 +29,5 @@ include src/dasflex/root/Examples/Waveform/vgr_data/VG1_1979-03-01_12-28-35-956.
 include src/dasflex/root/Examples/Waveform/vgr_data/WFENGHDR.FMT
 include src/dasflex/root/Examples/Waveform/vgr_data/WFROWPFX.FMT
 graft src/dasflex/root/static
-graft src/dasflex/root/sdef/commands
 
 exclude */*/*/*/__pycache__

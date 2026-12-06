@@ -1,330 +1,516 @@
 """Default Handler for no argument hit on the top level of the server"""
 
+import os
+import re
 import sys
+import html
 
-##############################################################################
-def pout(sOut):
-	sys.stdout.write(sOut)
-	sys.stdout.write('\r\n')
-	
+from os.path import join as pjoin
+from urllib.parse import quote
+
+# ########################################################################## #
+# Card icons
+
+# Stand-in drawings, used until a site supplies real ones.  Project logos
+# are not shipped with the server: some may not be redistributed at all, the
+# rest are easier to keep current when they are not copied here.
+#
+# Each is the inside of a 48x48 SVG drawing.  "currentColor" means "the text
+# color where the drawing is placed", so the style sheet picks the color.
+g_dGlyph = {
+	# A compass: ring, four ticks, and a needle
+	'autoplot': '''<circle cx="24" cy="24" r="19"/>
+<path d="M24 5v5M24 38v5M5 24h5M38 24h5"/>
+<path d="M31 17l-4 10-10 4 4-10z" fill="currentColor"/>''',
+
+	# A notebook: one input cell with its prompt, one output cell
+	'jupyter': '''<rect x="6" y="7" width="36" height="34" rx="4"/>
+<path d="M12 16h4M20 16h16M20 22h10M12 31h4M20 31h16"/>''',
+
+	# A matrix between square brackets
+	'matlab': '''<path d="M13 8H8v32h5M35 8h5v32h-5"/>
+<path d="M16 17h4M28 17h4M16 24h4M28 24h4M16 31h4M28 31h4" stroke-width="3.2"/>''',
+
+	# A terminal window with a prompt
+	'shell': '''<rect x="5" y="8" width="38" height="32" rx="4"/>
+<path d="M12 18l7 6-7 6M23 31h12"/>'''
+}
+
+def _icon(dConf, sScriptUrl, sKey):
+	"""Return the html for one card's icon.
+
+	Looked for in this order:
+
+	  1. ICON_<KEY> in the config file, either the name of a file in the
+	     static directory or a full URL.  A URL makes every visitor's
+	     browser contact that other site, and the icon disappears when the
+	     site moves it; a local file has neither problem.
+	  2. icon_<key>.svg or icon_<key>.png in the static directory
+	  3. The stand-in drawing above
+	"""
+	sVal = dConf.get('ICON_%s'%sKey.upper(), '').strip()
+	if sVal.startswith(('http://', 'https://')):
+		return '<img class="icon" src="%s" alt="">'%html.escape(sVal, quote=True)
+
+	lTry = [sVal] if sVal else ['icon_%s.svg'%sKey, 'icon_%s.png'%sKey]
+	for sFile in lTry:
+		# No directory parts, so a config typo can't point outside static
+		if (os.sep in sFile) or sFile.startswith('.'): continue
+		if os.path.isfile(pjoin(dConf.get('RESOURCE_PATH', ''), sFile)):
+			return '<img class="icon" src="%s/static/%s" alt="">'%(
+				sScriptUrl, html.escape(sFile, quote=True))
+
+	# aria-hidden: decoration only, screen readers should skip it
+	return ('<svg class="icon" viewBox="0 0 48 48" fill="none" '
+		'stroke="currentColor" stroke-width="2.4" stroke-linecap="round" '
+		'stroke-linejoin="round" aria-hidden="true">%s</svg>'%g_dGlyph[sKey])
+
+
+# ########################################################################## #
+# Code samples
+
+g_dKeywords = {
+	'python': ('import', 'def', 'for', 'in', 'if', 'elif', 'else', 'print',
+	           'return'),
+	'matlab': (),
+	'shell':  ('export',),
+}
+g_dComment = {'python':'#', 'matlab':'%', 'shell':'#'}
+
+def _highlight(sCode, sLang):
+	"""Color a short code sample by wrapping parts of it in <span> tags.
+
+	This is not a parser.  It knows three things: a comment runs from the
+	comment character to the end of the line, text between single quotes is
+	a string, and a few words are keywords.  That is enough for the samples
+	on this page, and it keeps a real highlighting library (and a script
+	download for every visitor) out of the server.
+
+	The copy button reads the text of the block, which leaves the tags out,
+	so what lands on the clipboard is the plain code.
+
+	:returns: html, already escaped
+	"""
+	sCmt = g_dComment[sLang]
+	lWords = g_dKeywords[sLang]
+
+	# One pattern, alternatives tried left to right at each position, so a
+	# comment character inside a string stays part of the string and a
+	# quote inside a comment stays part of the comment.
+	lPat = [r"(?P<str>'[^'\n]*')", r"(?P<com>%s.*)"%re.escape(sCmt)]
+	if lWords:
+		lPat.append(r"(?P<kw>\b(?:%s)\b)"%'|'.join(lWords))
+	ptrn = re.compile('|'.join(lPat))
+
+	lOut = []
+	iLast = 0
+	for m in ptrn.finditer(sCode):
+		lOut.append(html.escape(sCode[iLast:m.start()]))
+		lOut.append('<span class="%s">%s</span>'%(m.lastgroup, html.escape(m.group())))
+		iLast = m.end()
+	lOut.append(html.escape(sCode[iLast:]))
+	return ''.join(lOut)
+
+
+def _codeBlock(sId, sCode, sLang):
+	"""A code sample with a Copy button in its corner"""
+	return '''<div class="code">
+<button type="button" class="copy" data-target="%s">Copy</button>
+<pre id="%s">%s</pre>
+</div>'''%(sId, sId, _highlight(sCode.strip('\n'), sLang))
+
+
+# What the copy buttons run.  A plain string, not a template: it is written
+# out as is, so nothing in it needs escaping for Python's % operator.
+g_sCopyScript = '''<script>
+/* Copy buttons.  Each <button class="copy"> names the element whose text it
+ * copies in its data-target attribute, which scripts read as
+ * button.dataset.target. */
+document.querySelectorAll('button.copy').forEach(function (button) {
+	button.addEventListener('click', function () {
+		var source = document.getElementById(button.dataset.target);
+		/* textContent is the text alone, without the <span> tags that color
+		 * the code */
+		var text = source.textContent;
+
+		function done(ok) {
+			/* Say what happened on the button itself, then put the label
+			 * back after a moment */
+			button.textContent = ok ? 'Copied' : 'Select and copy by hand';
+			setTimeout(function () { button.textContent = 'Copy'; }, 1800);
+		}
+
+		/* navigator.clipboard only exists on pages served over https (or
+		 * from localhost).  Browsers hide it on plain http pages. */
+		if (navigator.clipboard && window.isSecureContext) {
+			navigator.clipboard.writeText(text).then(
+				function () { done(true); },
+				function () { done(false); }
+			);
+			return;
+		}
+
+		/* The older way, for http sites: put the text in an off-screen
+		 * box, select it, and ask the browser to copy the selection. */
+		var box = document.createElement('textarea');
+		box.value = text;
+		box.style.position = 'fixed';
+		box.style.left = '-1000px';
+		document.body.appendChild(box);
+		box.select();
+		var ok = false;
+		try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+		document.body.removeChild(box);
+		done(ok);
+	});
+});
+</script>
+'''
+
+# ########################################################################## #
+def _siteBanner(dConf, sScriptUrl):
+	"""Optional site content for the top of the front page.
+
+	SITE_BANNER in the config file names a file in the static directory.
+	An image is shown as is.  A .html file is copied into the page, so a
+	site can say whatever it likes there: news, a mission patch, contacts.
+	It is written by the server's administrator and is trusted as such.
+	"""
+	sFile = dConf.get('SITE_BANNER', '').strip()
+	if (not sFile) or (os.sep in sFile) or sFile.startswith('.'):
+		return ''
+	sPath = pjoin(dConf.get('RESOURCE_PATH', ''), sFile)
+	if not os.path.isfile(sPath):
+		return ''
+
+	if sFile.lower().endswith(('.html', '.htm')):
+		with open(sPath, 'r', encoding='utf-8') as fIn:
+			return '<div class="sitebanner">\n%s\n</div>\n'%fIn.read()
+
+	return '<div class="sitebanner"><img src="%s/static/%s" alt=""></div>\n'%(
+		sScriptUrl, html.escape(sFile, quote=True))
+
+
 ##############################################################################
 def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
-	"""The interface for a handler function is as follows:
-	
-	Parameter Inputs:
-	
-	   U - The dasflex utility module, contains handy functions
-	
-	   sReqType - A string indicating the internal name for this type of 
-		    request
+	"""The front page: where to start, and the programs that read this server
 
-		dConf - A dictionary containing all the parameters loaded from 
-		    the configuration file
-			 
-		fLog - A DasLogFile object, contains a write member, just use that
-		
-		form - A cgi.FieldStorage instance, provides the query parameters
-		
-		sPathInfo - The URL path after the script name itself
+	This docstring is also the reference for the handler interface, every
+	module named in the handler table of scripts/cgimain.py provides a
+	function with this signature.
 
-   File Inputs:
+	:param U: the dasflex.webutil package, helper functions live there
+	:param sReqType: the internal name for this type of request, one of the
+	   HANDLE_* keys in scripts/cgimain.py
+	:param dConf: every keyword loaded from the configuration file
+	:param fLog: a webio.DasLogFile, call its write() method
+	:param form: a webio.QueryForm holding the query parameters.  Any request
+	   body has already been read from stdin to build it.
+	:param sPathInfo: the URL path after the script name itself
 
-      stdin - Has already been consumed by the FieldStorage instance, there's
-		   nothing to read there
-			
-   Environment Inputs:
-	
-	   The standard CGI environment variables are present and set up, some of
-		the utilitly module functions use these is the background
-			
-	Outputs:
-		stdout - Write any data ment for the client program to standard output
-		
-		stderr - Not used, don't even bother unless you are doing some wierd
-		         non-embedded testing
-					
-	   fLog - Log your errors or other information in fLog, or better yet use
-		       the error output functions in U.webio.
-		
-	Return Value:
-	
-	   Return 0 if everything went okay, non-zero to indicate an error return
-	
-	Exceptions:
-		There is a traceback handler at the top level, so thrown exceptions will
-		be caught, logged and sent to the client.  In addition the log message
-		will be sent as plain  text or as a das2exception packet depending on the
-		client type.
+	The standard CGI environment variables are set, and some of the helper
+	functions read them behind the scenes.
+
+	Write the response, headers first, to standard output; U.webio.pout()
+	takes str or bytes.  Standard error is not sent to the client.
+
+	:returns: 0 if all went well, non-zero to have the failure logged
+
+	Exceptions are caught at the top level, logged, and sent to the client
+	as plain text or as a das exception packet depending on what it accepts.
+	Prefer the error functions in U.webio, which also set the HTTP status.
+
+	The long page this replaced, with the server's URL layout and the das2
+	query summary, is in attic/handlers/intro_long.py of the source tree.
 	"""
-	
-	pout('Content-Type: text/html; charset=utf-8\r\n')
-	
-	dReplace = {"script":U.webio.getScriptUrl()}
-				
-	sScriptURL = U.webio.getScriptUrl()
+	# The page helpers in U.page write text through sys.stdout, so this page
+	# must too.  U.webio.pout() writes bytes underneath that text layer, and
+	# mixing the two in one response puts the pieces out of order.
+	pout = sys.stdout.write
 
-	if 'STYLE_SHEET' in dConf:
-		sCssLink = "%s/static/%s"%(sScriptURL, dConf['STYLE_SHEET'])
-	else:
-		sCssLink = "%s/static/dasflex.css"%sScriptURL
+	sScriptUrl = U.webio.getScriptUrl()
 
 	if 'SITE_TITLE' in dConf:
-		sSiteId = dConf['SITE_TITLE']
+		sSite = html.escape(dConf['SITE_TITLE'])
 	else:
-		sSiteId = "Set SITE_TITLE in %s"%dConf['__file__']
+		sSite = "Set SITE_TITLE in %s"%html.escape(dConf['__file__'])
 
-	pout('''<!DOCTYPE html>
-<html>
-<head>
-   <title>%s</title>
-   <link rel="stylesheet" type="text/css" media="screen" href="%s" />
-</head>
-'''%(sSiteId, sCssLink))
-	
-	pout('<body>')
+	pout('Content-Type: text/html; charset=utf-8\r\n\r\n')
+	U.page.head(dConf, "%s data server"%sSite)
 
-	#U.page.header(dConf, fLog)
-	
-	# Add side navigation bar to top level categories, need to put this in a
-	# libray call
-	pout('<div class="main">')
-	
+	pout('<body>\n<div class="main">\n')
 	U.page.sidenav(dConf, fLog, True)
-	
-	pout('<div class="article">')
-			
+	pout('<div class="article">\n')
+
+	pout(_siteBanner(dConf, sScriptUrl))
+
 	pout("""
-<!-- <h1><i>das</i> Flexible Server</i></h1> -->
-<h1>Multistream Server</i></h1>
-<p>
-This server provides data streams in a variety of formats using a variety of 
-Application Programming Interfaces (APIs).  In addition to fixed APIs such
-as <i>das2</i>, interface definition files are provided to allow for arbitrary
-query parameters linked to physical coordinates.  Internally the server runs
-full-resolution data stream generators, processes the flow, and optionally
-caches the results.  Almost all processing steps are optional.
+<h1>%s data server</h1>
+
+<p class="lead">
+Pick a data source from the <b>Data Sources</b> list to get its download
+form.  To plot or process data without saving files first, use one of the
+programs below; each can read this server directly.
 </p>
 
-<!--
-<div class="flowdiagram_parent">
-<img src="%(script)s/static/flowdiagram.svg"
-  alt="das2-pyserver data flow diagram" class="flowdiagram"
-/>
-<center><i><span style="font-size: 80%%">Stream Processing</span></i></center>
+<h2>Programs that read this server</h2>
+"""%sSite)
+
+	# Which data source the samples name.  SAMPLE_SOURCE is a path in this
+	# server's catalog; older config files only have SAMPLE_DSDF, the das2
+	# name for the same thing, and catalog paths are those names lower-cased.
+	sSample = dConf.get('SAMPLE_SOURCE', dConf.get('SAMPLE_DSDF', ''))
+	sSample = sSample.strip().strip('/').lower()
+	bSample = len(sSample) > 0
+	if not bSample:
+		sSample = 'PATH/OF/A/SOURCE'
+	sFile = sSample.split('/')[-1]
+
+	# How the samples find this server.
+	#
+	# A server listed in the das catalog has a name there, SERVER_URI, and
+	# programs reach it by that name: nobody types a server address, and
+	# scripts keep working if the server moves.  A server that is not
+	# listed is reached by pointing the program at its root.json, called
+	# "seeding".  After a seed, paths are the bare ones from this server.
+	sRoot = "%s/root.json"%sScriptUrl
+	sUri = dConf.get('SERVER_URI', '').strip().rstrip('/')
+	sDasTag = 'tag:das2.org,2012:'
+	if sUri:
+		# das3py and das3mat take 'site:' as short for the das2.org tag
+		sBase = sUri
+		if sUri.startswith(sDasTag + 'site:') or sUri.startswith(sDasTag + 'test:'):
+			sBase = sUri[len(sDasTag):]
+		sSrcPath = "%s/%s"%(sBase, sSample)
+
+		# das_fetch starts one level further down, at the site list, and
+		# needs -r (start at the root) for names anywhere else
+		if sUri.startswith(sDasTag + 'site:/'):
+			sFetch = 'das_fetch'
+			sFetchBase = sUri[len(sDasTag + 'site:/'):]
+		else:
+			sFetch = 'das_fetch -r'
+			sFetchBase = sUri
+		sFetchSrc = "%s/%s"%(sFetchBase, sSample)
+
+		sPySeed = ''
+		sMlSeed = ''
+		sShSeed = ''
+		sPyTop  = "das3.get_node('%s'), '%s/'"%(sBase, sBase)
+		sMlTop  = sBase
+		sWhere  = 'is in the das catalog as <code>%s</code>'%html.escape(sBase)
+	else:
+		sSrcPath = sSample
+		sFetch = 'das_fetch'
+		sFetchBase = ''
+		sFetchSrc = sSample
+		sPySeed = "# Start catalog paths at this server\ndas3.seed('%s')\n\n"%sRoot
+		sMlSeed = "% Start catalog paths at this server\ndas3.seed('{root}')\n\n".replace('{root}', sRoot)
+		sShSeed = "# Start catalog paths at this server\nexport DASFETCH_SEED='%s'\n\n"%sRoot
+		sPyTop  = "das3.get_node('')"
+		sMlTop  = ''
+		sWhere  = ''
+
+	# Autoplot.  With a das2 sample configured, also give a complete address
+	# that plots something when pasted, in Autoplot's "vap+das2server:" form.
+	sVap = ''
+	if ('SAMPLE_DSDF' in dConf) and ('SAMPLE_START' in dConf) and ('SAMPLE_END' in dConf):
+		sAddr = "vap+das2server:%s?dataset=%s&start_time=%s&end_time=%s"%(
+			sScriptUrl, quote(dConf['SAMPLE_DSDF'].strip()),
+			quote(dConf['SAMPLE_START'].strip(), safe=':'),
+			quote(dConf['SAMPLE_END'].strip(), safe=':')
+		)
+		sVap = '''<p class="or">Or paste a complete address into the address bar
+at the top of the Autoplot window, this one plots a sample:</p>
+<div class="code wrap">
+<button type="button" class="copy" data-target="code_vap">Copy</button>
+<pre id="code_vap">%s</pre>
 </div>
--->
-<p>
-The core server itself generates no primary data.  That tasks falls to readers
-which may output:
-<ul>
-<li> CSV Text streams </li>
-<li> CCSDS packet streams</li>
-<li> <i>das3</i> display streams</li>
-</ul>
-or any other format so long as some set of HTTP query parameters can be mapped
-to some data supplied by a reader program.
-</p>
-<!-- 
-<h4><span style="color: #993300"><i>This is an <b>beta version</b> of the server and not all
-functionality is complete.</i></span></h4>
--->
+'''%html.escape(sAddr)
 
-<h2>Clients</h2>
-
-<p>Forms are provided to download data from this server as das streams,
-text delimited value streams (CSV), PNG images, hapi streams, and eventually
-as VOTables (in work) via the navigation bar to the right.  Full use of this
-server requires a client program capable of reading data in one of the provided
-formats and producing plots.  Programs which can parse <i>das2</i> streams include:</p>
-<ul>
-<li> <a href="https://das2.org/autoplot">Autoplot</a> via the
-<a href="https://github.com/das-developers/das2java">das2java</a> library.  
-This is the most common client.</li>
-<li> <a href="https://spedas.org/blog/">SPEDAS (Space Physics Environment Data Analysis Software)</a>
-via the <a href="https://github.com/das-developers/das2dlm">das2dlm</a> module.</li>
-<li><a href="http://www.sddas.org/">SDDAS (Southwest Data Display and Analysis System)</a>
-    via the <a href="https://github.com/das-developers/das2C">das2C</a> library</li>
-</ul>
-<p>Programs which can parse <i>das3</i> real-time streams include:</p>
-<ul>
-<li> <a href="https://space-physics.git-pages.research.uiowa.edu/tracers/soc/dasoc/">DASOC</a>
+	sAutoplot = '''
+<li class="client">
+%s
+<h3><a href="https://autoplot.org">Autoplot</a></h3>
+<p class="what">Interactive plots on your desktop, nothing to write.</p>
+<ol>
+<li>Choose <b>File</b> &rarr; <b>Add Plot From...</b> &rarr; <b>das2Server</b></li>
+<li>Add this address to the list of das2 servers:
+<div class="code">
+<button type="button" class="copy" data-target="code_ap">Copy</button>
+<pre id="code_ap">%s</pre>
+</div></li>
+<li>Pick a data source and a time range, then <b>Plot</b></li>
+</ol>
+%s
 </li>
+'''%(_icon(dConf, sScriptUrl, 'autoplot'), html.escape(sScriptUrl), sVap)
+
+	# das3py.  Two samples: what is here, and a first plot.
+	sPyList = '''import das3
+
+{seed}# Print the path and title of each data source
+def walk(cat, path=''):
+    for name in cat:
+        node = cat[name]
+        if isinstance(node, das3.SourceSet):
+            title = node.props.get('title')
+            print(path + name, '-', title)
+        elif isinstance(node, das3.Catalog):
+            walk(node, path + name + '/')
+
+walk({top})
+'''.replace('{seed}', sPySeed).replace('{top}', sPyTop)
+
+	# The plot sample does not know what the source holds, so it asks: one
+	# coordinate is drawn as a line, two as a spectrogram.
+	sPyPlot = '''import das3
+import matplotlib.pyplot as plt
+
+{seed}src = das3.get_source('{src}')
+print(src.info())            # what a query can ask for
+hdr, datasets = src.get()    # no query: the source's own example
+ds = datasets[0]
+
+coords = ds.coordKeys()
+dim = ds[ds.dataKeys()[0]]
+x = ds[coords[0]]['center'].array
+z = dim['center'].array
+
+if len(coords) > 1:          # two coordinates: a spectrogram
+    y = ds[coords[1]]['center'].array
+    scale = dim.props.get('scaleType', 'linear')
+    plt.pcolormesh(x, y, z.astype(float), norm=scale)
+    plt.colorbar()
+else:
+    plt.plot(x.ravel(), z.ravel())
+plt.show()
+'''.replace('{seed}', sPySeed).replace('{src}', sSrcPath)
+
+	sPython = '''
+<li class="client wide">
+%s
+<h3>Jupyter notebooks with
+<a href="https://github.com/das-developers/das3py">das3py</a></h3>
+<p class="what">Data as NumPy arrays.  Install with
+<code>pip install das3py matplotlib</code>, then paste into a cell.</p>
+<div class="pair">
+<div><p class="step">List the data sources</p>
+%s
+</div>
+<div><p class="step">Plot one</p>
+%s
+</div>
+</div>
+<p class="more">More in the
+<a href="https://github.com/das-developers/das3py/tree/main/examples">das3py
+examples</a>.</p>
+</li>
+'''%(_icon(dConf, sScriptUrl, 'jupyter'),
+		_codeBlock('code_py1', sPyList, 'python'),
+		_codeBlock('code_py2', sPyPlot, 'python'))
+
+	# das3mat
+	sMlList = "{seed}das3.list('{top}')\n".replace('{seed}', sMlSeed).replace('{top}', sMlTop)
+
+	sMlPlot = '''{seed}das3.source('{src}')      % what a query can ask for
+ds = das3.get('{src}');   % no query: the source's own example
+ds = ds(1);
+
+c = fieldnames(ds.coords);
+d = fieldnames(ds.data);
+t = das3.datetime(ds.coords.(c{1}).center.values);
+z = ds.data.(d{1}).center.values;
+
+if numel(c) > 1           % two coordinates: a spectrogram
+    y = ds.coords.(c{2}).center.values;
+    pcolor(t, y, log10(z)); shading flat; colorbar
+else
+    plot(t, z)
+end
+'''.replace('{seed}', sMlSeed).replace('{src}', sSrcPath)
+
+	sMatlab = '''
+<li class="client wide">
+%s
+<h3>MATLAB scripts with
+<a href="https://github.com/das-developers/das3mat">das3mat</a></h3>
+<p class="what">Data as MATLAB arrays.  With the das3mat add-on installed,
+paste into a live script.</p>
+<div class="pair">
+<div><p class="step">List the data sources</p>
+%s
+</div>
+<div><p class="step">Plot one</p>
+%s
+</div>
+</div>
+<p class="more">More in the
+<a href="https://github.com/das-developers/das3mat/tree/main/examples">das3mat
+examples</a>.</p>
+</li>
+'''%(_icon(dConf, sScriptUrl, 'matlab'),
+		_codeBlock('code_ml1', sMlList, 'matlab'),
+		_codeBlock('code_ml2', sMlPlot, 'matlab'))
+
+	# Shell
+	sCode = '''{seed}# What is here, then one source's query keys
+{fetch} node{base}
+{fetch} node {src}
+
+# Read its example, convert to CSV
+{fetch} data {src} |
+   das3_csv > {file}.csv
+'''.replace('{seed}', sShSeed).replace('{fetch}', sFetch).replace(
+		'{base}', (' ' + sFetchBase) if sFetchBase else '').replace(
+		'{src}', sFetchSrc).replace('{file}', sFile)
+
+	sShell = '''
+<li class="client">
+%s
+<h3>Shell scripts with
+<a href="https://github.com/das-developers/das2C">das2C</a></h3>
+<p class="what">Command line programs that fetch, convert and reduce
+streams, for pipelines and batch jobs.</p>
+<p class="step">Look around, then download</p>
+%s
+<p class="more">Each program prints its manual with <code>-h</code>.</p>
+</li>
+'''%(_icon(dConf, sScriptUrl, 'shell'), _codeBlock('code_sh', sCode, 'shell'))
+
+	if sWhere:
+		pout('<p>This server %s, the samples below use that name.</p>\n'%sWhere)
+
+	# Top row: the two short cards.  Then the two with a pair of code
+	# samples, each across the full width so the samples sit side by side.
+	pout('<ul class="clients">\n%s%s%s%s</ul>\n'%(
+		sAutoplot, sShell, sPython, sMatlab))
+
+	if not bSample:
+		pout('<p class="minor">Replace PATH/OF/A/SOURCE with a path from the '
+		     'listing, for example the part of a download form\'s address '
+		     'between <code>/source/</code> and <code>.html</code>.</p>\n')
+
+	pout("""
+<h2>For other programs</h2>
+<ul>
+<li><a href="%(script)s/catalog.json">catalog.json</a> - every data source
+    on this server in one file</li>
+<li><a href="%(script)s/nodes.csv">nodes.csv</a> - one line for each catalog
+    node, any URL in it can be queried</li>
+<li><a href="%(script)s?server=list">das2 source list</a> - for
+    das2/v2.2 clients</li>
 </ul>
 
-<p>In addition, custom scripts written in 
-<a href="https://github.com/das-developers/das3py">Python</a>, 
-or <a href="https://github.com/das-developers/das2pro">IDL</a>
-my utilize these data.</p>
+<p class="adminhelp">
+Running a server like this one?  See
+<a href="https://github.com/das-developers/dasFlex/blob/main/docs/GettingStarted.md">Getting
+started with dasFlex</a>: the configuration file, adding data sources, and
+the work queue.
+</p>
+"""%{'script':sScriptUrl})
 
-"""%dReplace)
-			
-	# Site Navagation ######################################################## #
+	pout(g_sCopyScript)
+	pout('</div>\n</div>\n</body>\n</html>\n')
 
-	pout("""
-<h2>Interface</h2>
-
-<p>The most common data output format is mime-type: <tt>application/vnd.das2.das2stream</tt>
-However, streams may be reformatted if requested.</p>
-
-<p>This server provides the following "filesytem" style interface which is accessed
-via HTTP GET messages.</p>
-<p>Note that clients do <i>not</i> need to understand this layout. 
-Merely reading one of the catalog files: <a href="%(script)s/catalog.json">catalog.json</a>
-or <a href="%(script)s/nodes.csv">nodes.csv</a> is sufficent.</p>
-
-<pre>
-  / This introductory page, at <a href="%(script)s">%(script)s</a>
-  |
-  |- <a href="%(script)s/source/">source/</a> - root directory for all data sources 
-  |    |
-  |    |- <i>category</i>.html - A top level category user interface
-  |    |- <i>category</i>.json - A top level category catalog
-  |    |- <i>category</i>/     - A top level category contents directory
-  |         |         <i>(typically named after missions)</i>
-  |         |
-  |         |- <i>sub-category</i>.html - A sub-category user interface
-  |         |- <i>sub-category</i>.json - A sub-category catalog
-  |         |- <i>sub-category</i>/     - A sub-category contents directory
-  |             |              <i>(typically named after instruments)</i>
-  |             |
-  |             |- <i>source-set</i>.html - A data source set user interface
-  |             |- <i>source-set</i>.json - A data source set catalog
-  |             |- <i>source-set</i>/     - A data source set directory
-  |                  |
-  |                  |- das2.d2t    - A das2 data source definition (if das2 query compatable)
-  |                  |- flex.json   - An general HttpStreamSrc definiton
-  |                  |- flexRT.json - A real-time source definition (if real-time capable)
-  |                  |- vo.xml      - An IVOA <a href="https://www.ivoa.net/documents/DataLink/20150617/index.html">DataLink</a> definition (optional)
-  |
-  |- <a href="%(script)s/catalog.json">catalog.json</a> - A combined catalog of all data sources
-  |     local to this server.  May be provided to <b>new_RootNode_url()</b> in das2C or
-  |     <b>das3.get_node()</b> in das3py.  When preforming multiple requests from the same
-  |     server, this format is more efficent than <a herf="%(script)s/root.json">root.json</a>
-  |     below but is not suitable for building distributed server catalogs.
-  |
-  |- <a href="%(script)s/nodes.csv">nodes.csv</a> - A flat listing of individual data
-  |     source catalog nodes for this server.  Any one of the URLs in this file can be 
-  |     used as a data query point.
-  |
-  |- <a href="%(script)s/static/">static/</a> - static files such as logos, etc
-  |
-  |- <a href="%(script)s/root.json">root.json</a> - The root of all individual catalog
-  |     nodes on this server.  Also happens to be the first node listed in <a href="%(script)s/nodes.csv">nodes.csv</a> above.
-  |
-  |- <a href="%(script)s/verify">verify/</a> - Included das stream verification tool (if enabled)
-  |
-  |- <a href="%(script)s/id.json">id.json</a> - Server identification information
-  |- <a href="%(script)s/id.txt">id.txt</a> - das2 v2.2 style info text
-  |- <a href="%(script)s/logo.png">logo.png</a> - A server identifier logo
-  |- <a href="%(script)s/peers.xml">peers.xml</a> - Other recognized das2 servers
-</pre>
-"""%dReplace)
-
-#	'''	
-#	<p>
-#	Almost all content provided by this server is generated dynamically.  The filesystem
-#	interface is just a facade.  You can ease the load on your server and provide faster
-#	metadata response times by replicating non-data content onto a static site.
-#	The following commands illustrate this process.
-#	</p>
-#	<pre>
-#	   $ wget -nH --cut-dirs=2 -r --no-parent %(script)s/sources/  # note trailing slash
-#	   $ wget -nH %(script)s/sources.json
-#	   $ wget -nH %(script)s/sources.csv
-#	</pre>
-#	<p>Of course you'll have to repeat the process whenever data source definitions
-#	are altered.</p>
-#	'''
-
-	# Das 2.1/2.2 support ################################################### #
-
-	if 'SAMPLE_DSDF' in dConf:
-		dReplace['dataset'] = dConf['SAMPLE_DSDF']
-			
-	if 'SAMPLE_START' in dConf and 'SAMPLE_END' in dConf:
-		dReplace['min'] = dConf['SAMPLE_START']
-		dReplace['max'] = dConf['SAMPLE_END']
-
-	pout("""
-<h2>Traditional Queries</h2>
-
-<p>The das2/v2.2 server query API is also supported by this server.  A summary
-of the scheme follows.</p>
-<ul>
-<li><b>Data Source List:</b>  <a href="%(script)s?server=list">%(script)s?server=list</a><br /><br /></li>
-<li><b>Peer List:</b>  <a href="%(script)s?server=peers">%(script)s?server=peers</a><br /><br /></li>
-<li><b>Dataset Definition:</b>  %(script)s?server=dsdf&dataset=<i>DATA_SET_ID</i>
-"""%dReplace)
-	
-	if 'dataset' in dReplace:
-		pout("""<br />Example: <a href="%(script)s?server=dsdf&dataset=%(dataset)s">
-%(script)s?server=dsdf&dataset=%(dataset)s</a>"""%dReplace)
-	pout("<br /><br /></li>")
-	
-	pout("""<li><b>Data Download:</b> Use the pattern<br />
-%(script)s?server=dataset&dataset=<i>DATA_SET_ID</i>&start_time=<i>BEGIN</i>&end_time=<i>END</i>&resolution=<i>SECONDS</i>
-<br />
-Where the <i>BEGIN</i> and <i>END</i> are time strings, and <i>SECONDS</i> is a floating
-point number.  To reterive data at the native resolution omit the <b>resolution</b> 
-parameter.
-"""%dReplace)
-
-	if 'dataset' in dReplace and 'min' in dReplace and 'max' in dReplace:
-		pout("""<br />
-Example:
-<a href="%(script)s?server=dataset&dataset=%(dataset)s&start_time=%(min)s&end_time=%(max)s">
-%(script)s?server=dataset&dataset=%(dataset)s&start_time=%(min)s&end_time=%(max)s</a>
-		"""%dReplace)
-	
-	pout("<br /><br /></li>")
-	
-	pout("</ul>")
-
-	# Plot maker ############################################################ #
-
-	if 'PNG_MAKER' in dConf:
-		pout("""
-<li><b>Plot Download</b> -- This server has been extended with a server side
-plotter which delivers data as PNG images.  To use this functionality enter a
-URL with the pattern:
-<br /><br />
-%(script)s?server=image&dataset=<i>DATA_SET_NAME</i>&start_time=<i>BEGIN</i>&end_time=<i>END</i>		
-<br /><br />
-"""%dReplace)
-
-		if 'min' in dReplace and 'max' in dReplace and \
-		   'dataset' in dReplace:
-			pout("""
-For example:
-<br /><br />
-<a href="%(script)s?server=image&dataset=%(dataset)s&start_time=%(min)s&end_time=%(max)s">
-%(script)s?server=image&dataset=%(dataset)s&start_time=%(min)s&end_time=%(max)s</a>
-		"""%dReplace)
-			
-		pout("<br /><br /></li>")
-	
-	# Helophysics API support ############################################### #
-
-	bHSubSys	= False
-	sKey = "ENABLE_HAPI_SUBSYS"
-	if sKey in dConf:
-		bHSubSys = dConf[sKey].lower() in ('true','yes','1')
-
-	if bHSubSys:
-		pout("""
-<h2>Helophysics API Support</h2>
-<p>All queries rooted at <a href="%s/hapi">%s/hapi</a> will respond to
-helophysics API requests as documented at 
-https://github.com/hapi-server/data-specification</p>
-"""%(dReplace["script"], dReplace["script"]))
-		
-	
-	# END Article Div, and Main DIV ######################################### #
-	pout('  </div>\n</div>\n') 
-	
-	#U.page.footer(dConf, fLog)
-
-	pout('''</body>
-</html>''')
-	
 	return 0

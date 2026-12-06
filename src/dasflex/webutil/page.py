@@ -14,6 +14,47 @@ def pout(sOut):
 	sys.stdout.write('\r\n')
 
 # ########################################################################## #
+def staticUrl(dConf, sFile):
+	"""The address of a file in the static directory, stamped with the time
+	the file last changed.
+
+	Static files are served with a one year expiry, so a browser that has
+	one will not ask for it again.  Putting the file's change time in the
+	link makes an edited file a new URL, which is fetched.  Use this for
+	anything a site is likely to replace: the style sheet, logos.
+	"""
+	sUrl = "%s/static/%s"%(webio.getScriptUrl(), sFile)
+	try:
+		sUrl += "?v=%d"%int(os.path.getmtime(pjoin(dConf['RESOURCE_PATH'], sFile)))
+	except (OSError, KeyError):
+		pass
+	return sUrl
+
+def head(dConf, sTitle=None):
+	"""Write the doctype, the opening html tag and the whole head element.
+
+	One place for what every page needs: the character set, the viewport
+	line that makes phones lay the page out at their own width instead of
+	shrinking a desktop layout, and the site's style sheet.
+
+	:param sTitle: text for the browser tab, SITE_TITLE if not given.  Give
+	   it html-escaped.
+	"""
+	if not sTitle:
+		sTitle = dConf.get('SITE_TITLE', 'das data server')
+
+	sCssLink = staticUrl(dConf, dConf.get('STYLE_SHEET', 'dasflex.css'))
+
+	pout('''<!DOCTYPE html>
+<html lang="en">
+<head>
+   <meta charset="utf-8">
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <title>%s</title>
+   <link rel="stylesheet" type="text/css" href="%s" />
+</head>'''%(sTitle, sCssLink))
+
+# ########################################################################## #
 
 def header(dConf, fLog, sTitle=None): 
 	"""Write a div with CSS class 'header'
@@ -50,7 +91,7 @@ def header(dConf, fLog, sTitle=None):
 	</div>
 	<div class="hdr_right">
 		<a href="https://das2.org">
-		<img src="%(script)s/static/das2logo_rv.png" alt="das2" width="80" height="80">
+		<img src="%(script)s/static/dasflex_rv.png" alt="das3 dasFlex" width="64" height="64">
 		</a>
 	</div>
 </div>
@@ -224,56 +265,61 @@ def sidenav(dConf, fLog, bAddExtra=False):
 			
 		pout('''<b>%s</b><br>
 <a href="%s/">
-<img src="%s/static/logo.png" alt="%s" height="64" ></a>
+<img src="%s" alt="%s" height="64" ></a>
 <br>
-'''%(sSite, sScriptUrl, sScriptUrl, sServer))
+'''%(sSite, sScriptUrl, staticUrl(dConf, 'logo.png'), sServer))
 
 	# Returns an ordered list of: (sName, nIndent, sUrl) 
 	# Uses fuzzy algorithm to decide how many levels to decend
 	lItems = pullNavItems(dConf)
 
-	pout('<hr>\n<i>Data Sources</i>')
+	pout('<hr>\n<div class="navhead">Data Sources</div>')
 
 	if len(lItems) == 0:
 		pout("""
-<br><br><b>None Defined!</b><br>
-<i>1) Use <tt>dasflex_sdef</tt><br>
-to import<br>
-definitions.<br>
-2) Then <tt>dasflex_cupdate</tt><br>
-to update the<br>
-catalog.</i><br><br>"""
+<p><b>None defined.</b></p>
+<p>Import source definitions with <tt>dasflex_cadd</tt>, then rebuild the
+catalog with <tt>dasflex_cupdate</tt>.</p>"""
 		)
-
 	else:
-		pout('<ul>')
-		for i in range(len(lItems)):
-			(sName, nIndent, sUrl) = lItems[i]
-			if nIndent == 0:
-				if i > 0: pout('   <br></li>') # Close previous top level
+		# One flat list.  The depth of each entry rides in its class name
+		# (lvl0, lvl1, ...) and the style sheet turns that into indentation,
+		# so the markup carries no spacing of its own.  The entry for the
+		# page being shown is marked so it can be highlighted.
+		sHere = "%s%s"%(sScriptUrl, os.getenv('PATH_INFO') or '')
+		pout('<ul class="navtree">')
+		for (sName, nIndent, sUrl) in lItems:
+			sClass = "lvl%d"%min(nIndent, 5)
+			if sUrl == sHere: sClass += " here"
+			pout('  <li class="%s"><a href="%s">%s</a></li>'%(
+				sClass, sUrl, sName.replace('_', ' ')
+			))
+		pout('</ul>\n<hr>')
 
-				pout('    <li><a href="%s">%s</a><br>'%(sUrl, sName))
-			else:
-				sIndent = "&nbsp;&nbsp;"*nIndent
-				pout('    %s<a href="%s">%s</a><br>'%(sIndent, sUrl, sName))
+	lLinks = []
+	if len(lItems) > 0:
+		lLinks.append('<a href="%s/catalog.json">Full Catalog</a>'%sScriptUrl)
+		lLinks.append('<a href="%s/nodes.csv">Catalog Nodes</a>'%sScriptUrl)
+	if sValidationNav: lLinks.append(sValidationNav)
+	if sViewLogNav:    lLinks.append(sViewLogNav)
+	if 'PEERS_FILE' in dConf:
+		lLinks.append('<a href="%s/peers.xml">Peer Servers</a>'%sScriptUrl)
 
-		if len(lItems) > 0: pout('   <br></li>')
-		pout('  </ul><hr>')
+	pout('<ul class="navextra">')
+	for sLink in lLinks:
+		pout('  <li>%s</li>'%sLink)
+	pout('</ul>')
 
-		pout('<a href="%s/catalog.json">Full Catalog</a><br><br>'%sScriptUrl)
-		pout('<a href="%s/nodes.csv">Catalog Nodes</a><br><br>'%sScriptUrl)
-
-	pout('''%s<br><br>
-  %s<br><br>
-  <a href="%s/peers.xml">Peer Servers</a>
-'''%(sValidationNav, sViewLogNav, sScriptUrl))
-
-	# If no top header, then add das2-logo below with info link
+	# If no top header, then add the das3 dasFlex name plate below with an
+	# info link.  Two copies of the plate are written, blue and gold, one on
+	# top of the other; the style sheet shows the gold one under the mouse.
 	if bAddExtra:
 		pout('''<hr>
-<a href="https://das2.org">
-<img src="%s/static/dasflex_rv.png" alt="das2" width="65" height="65">
-</a>'''%sScriptUrl)
+<a class="lockup" href="https://das2.org">
+<img src="%s" alt="das3 dasFlex">
+<img class="hover" src="%s" alt="">
+</a>'''%(staticUrl(dConf, 'dasflex_lockup.png'),
+		staticUrl(dConf, 'dasflex_lockup_gold.png')))
 
 	pout('</div>')
 

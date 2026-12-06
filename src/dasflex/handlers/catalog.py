@@ -48,7 +48,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 
 	elif sUrlPath in ("/root.json", "/catalog.json"):
 		lHeaders += [
-			"Content-Type: application/json; charset=utf-8"
+			"Content-Type: application/json; charset=utf-8",
 			'Content-Disposition: inline; filename="%s"'%bname(sUrlPath)
 		]
 
@@ -57,7 +57,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 
 	else:
 		lHeaders += [
-			"Content-Type: text/plain; charset=utf-8"		
+			"Content-Type: text/plain; charset=utf-8",
 			'Content-Disposition: inline; filename="das2list.txt"'
 		]
 		sFile = pjoin(dConf['DATASRC_ROOT'], bname(sUrlPath))

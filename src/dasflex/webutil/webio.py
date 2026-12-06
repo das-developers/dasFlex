@@ -22,6 +22,161 @@ def flushOut():
 	sys.stdout.buffer.flush()
 
 ##############################################################################
+# Query and form values
+#
+# The standard library's cgi module did this job until it was removed in
+# python 3.13.  Only the parts the handlers used are replaced: first-value
+# lookup, key iteration and a single uploaded file.
+
+# Request bodies are read into memory, so they need a ceiling.  Simple forms
+# are small; the only large body is a stream uploaded to the validator.
+MAX_FORM_BYTES   = 1024*1024
+MAX_UPLOAD_BYTES = 64*1024*1024
+
+class FormItem(object):
+	"""One value from the query string or request body.
+
+	:ivar value: the value as a string, or the raw bytes of an uploaded file
+	:ivar filename: the client's name for an uploaded file, otherwise None
+	:ivar file: a binary file object over an upload, otherwise None.
+	   Handlers test this to tell uploads from plain values.
+	"""
+	__slots__ = ('value', 'filename', 'file')
+
+	def __init__(self, value, sFilename=None):
+		self.value = value
+		self.filename = sFilename
+		self.file = None
+		if sFilename is not None:
+			import io
+			self.file = io.BytesIO(value)
+
+
+class QueryForm(object):
+	"""The parameters of one request, from the URL and from a form body.
+
+	Query string values come first, so getfirst() prefers the URL when a key
+	is given both ways.  A repeated key keeps every value; indexing returns
+	the first, where cgi.FieldStorage returned a list that most callers were
+	not written to expect.
+
+	:param dEnv: the CGI environment, os.environ if not given
+	:param fIn: binary stream holding the request body, stdin if not given
+	:raises errors.QueryError: on an oversize or malformed body
+	"""
+
+	def __init__(self, dEnv=None, fIn=None):
+		from urllib.parse import parse_qsl
+
+		if dEnv is None: dEnv = os.environ
+		self._dItems = {}  # key -> [FormItem, ...], insertion ordered
+
+		for (sKey, sVal) in parse_qsl(
+			dEnv.get('QUERY_STRING', ''), keep_blank_values=True
+		):
+			self._add(sKey, FormItem(sVal))
+
+		if dEnv.get('REQUEST_METHOD', 'GET').upper() not in ('POST', 'PUT'):
+			return
+
+		# The content type is "type/subtype; param=value", let the email
+		# package pick it apart since quoting rules are the same.
+		from email.message import Message
+		msg = Message()
+		msg['content-type'] = dEnv.get('CONTENT_TYPE', '')
+		sType = msg.get_content_type()
+		bMulti = (sType == 'multipart/form-data')
+		if (not bMulti) and (sType != 'application/x-www-form-urlencoded'):
+			return
+
+		try:
+			nLen = int(dEnv.get('CONTENT_LENGTH', '') or 0)
+		except ValueError:
+			raise E.QueryError("Content-Length is not a number")
+		if nLen <= 0:
+			return
+		if nLen > (MAX_UPLOAD_BYTES if bMulti else MAX_FORM_BYTES):
+			raise E.QueryError("Request body of %d bytes is too large"%nLen)
+
+		if fIn is None: fIn = sys.stdin.buffer
+		xBody = fIn.read(nLen)
+
+		if not bMulti:
+			for (sKey, sVal) in parse_qsl(
+				xBody.decode('utf-8', 'replace'), keep_blank_values=True
+			):
+				self._add(sKey, FormItem(sVal))
+			return
+
+		sBound = msg.get_param('boundary')
+		if not sBound:
+			raise E.QueryError("multipart/form-data body has no boundary")
+		self._multipart(xBody, sBound.encode('latin-1'))
+
+	def _add(self, sKey, item):
+		self._dItems.setdefault(sKey, []).append(item)
+
+	def _multipart(self, xBody, xBound):
+		"""Split a multipart/form-data body (RFC 7578) into items.
+
+		Parts are cut out as bytes, never decoded as text, since an upload
+		may be a binary das stream.  A delimiter is CRLF, two dashes and the
+		boundary; prefixing the body with CRLF makes the first one match too.
+		"""
+		from email.message import Message
+
+		lParts = (b'\r\n' + xBody).split(b'\r\n--' + xBound)
+		for xPart in lParts[1:]:        # [0] is the preamble
+			if xPart.startswith(b'--'):  # closing delimiter
+				break
+			(xHdrs, xSep, xData) = xPart.partition(b'\r\n\r\n')
+			if not xSep:
+				raise E.QueryError("Malformed multipart/form-data section")
+
+			msg = Message()
+			for xLine in xHdrs.split(b'\r\n'):
+				(xName, xColon, xVal) = xLine.partition(b':')
+				if xColon:
+					msg[xName.decode('latin-1').strip()] = \
+						xVal.decode('utf-8', 'replace').strip()
+
+			sKey = msg.get_param('name', header='content-disposition')
+			if not isinstance(sKey, str):
+				continue
+			sFile = msg.get_filename()
+			if sFile is not None:
+				self._add(sKey, FormItem(xData, sFile))
+			else:
+				self._add(sKey, FormItem(xData.decode('utf-8', 'replace')))
+
+	def keys(self):
+		return list(self._dItems.keys())
+
+	def __iter__(self):
+		return iter(self._dItems)
+
+	def __len__(self):
+		return len(self._dItems)
+
+	def __contains__(self, sKey):
+		return sKey in self._dItems
+
+	def __getitem__(self, sKey):
+		return self._dItems[sKey][0]
+
+	def getfirst(self, sKey, default=None):
+		"""The first value given for a key, or the default.  An uploaded
+		file answers with its bytes."""
+		if sKey not in self._dItems:
+			return default
+		return self._dItems[sKey][0].value
+
+	def getlist(self, sKey):
+		"""Every value given for a key, in the order received."""
+		return [item.value for item in self._dItems.get(sKey, [])]
+
+
+##############################################################################
 def getScriptUrl(dConf=None):
 	"""Returns an ascii string (not utf-8) that provides the portion of the
 	url that leads to this script, should work for any python CGI program.
@@ -76,7 +231,7 @@ def httpNextYear():
 	import calendar
 	import datetime
 
-	dtNow = datetime.datetime.utcnow()
+	dtNow = datetime.datetime.now(datetime.timezone.utc)
 	dateNow = dtNow.date()
 
 	delta = datetime.timedelta(

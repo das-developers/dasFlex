@@ -2,7 +2,7 @@
 
 import os
 import base64
-import crypt
+import hmac
 import os.path
 
 import unittest
@@ -219,7 +219,10 @@ def _parseIP4Range(fLog, sNet):
 		sSig = lRng[1]
 
 	if len(sSig) == 0:
-		xMask = bytearray([1]*4)
+		# No /bits means a single host, so every bit must match.  (This was
+		# [1]*4, a mask of 0x01 per byte: any address agreeing in the low bit
+		# of each byte passed, e.g. 201.14.82.33 for 127.0.0.1.)
+		xMask = bytearray([0xFF]*4)
 	else:
 		try:
 			nSig = int(sSig,10)
@@ -272,7 +275,7 @@ def _parseIP6Range(fLog, sNet):
 		sSig = lRng[1]
 
 	if len(sSig) == 0:
-		xMask = bytearray([1]*16)
+		xMask = bytearray([0xFF]*16)  # single host, see _parseIP4Range
 	else:
 		try:
 			nSig = int(sSig,10)
@@ -606,11 +609,85 @@ def _getUserPasswd(fLog):
 			return( lAuth[0], ':'.join(lAuth[1:]), False)
 			
 	else:
-		fLog.write("Required variable HTTP_AUTHORIZATION no available to script!\n")
-		fLog.write("Check your sever config (Hint: Apache need a mod_rewrite rule to set this\n")
-		return (None, None, True)
-			
+		# The usual case: a client's first request carries no credentials and
+		# is answered 401 with the realm.  It can also mean the web server is
+		# holding the header back, which looks to the user like a password
+		# prompt that never accepts, so leave a hint in the log.
+		fLog.write("   INFO: No Authorization header.  If passwords are never "
+		           "accepted, check that the web server passes it on "
+		           "(Apache: 'CGIPassAuth On')")
+
 	return (None, None, False)
+
+# Python's own crypt module was removed in 3.13.  It was a thin wrapper over
+# the C library's crypt(), which is called directly here instead, so hashes
+# in existing passwd files check exactly as before.  What the function
+# understands is up to the system: libxcrypt on current Linux handles
+# traditional DES (htpasswd -d), SHA-256 and SHA-512 crypt (htpasswd -2, -5)
+# and bcrypt (htpasswd -B).  It does not handle Apache's own $apr1$ MD5.
+#
+# crypt() returns a pointer to static storage and is not thread safe.  Fine
+# under CGI, one request per process; switch to crypt_r() before calling
+# this from a threaded server.
+
+_g_fnCrypt = None
+
+def _libCrypt(fLog):
+	"""Load crypt() from the C library, once.
+
+	:returns: the function, or None if no libcrypt could be loaded
+	"""
+	global _g_fnCrypt
+	if _g_fnCrypt is not None:
+		return _g_fnCrypt
+
+	import ctypes
+	import ctypes.util
+
+	# Usual sonames first, find_library() runs helper programs and is slow
+	lNames = ['libcrypt.so.2', 'libcrypt.so.1', ctypes.util.find_library('crypt')]
+	for sName in lNames:
+		if not sName: continue
+		try:
+			lib = ctypes.CDLL(sName)
+			fn = lib.crypt
+		except (OSError, AttributeError):
+			continue
+		fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+		fn.restype = ctypes.c_char_p
+		_g_fnCrypt = fn
+		return fn
+
+	fLog.write("   ERROR: No crypt() function found in the system libraries, "
+	           "can't check passwords")
+	return None
+
+
+def checkPasswd(fLog, sPasswd, sHash):
+	"""Does a password match a crypt style hash from the passwd file?
+
+	:returns: AUTH_SUCCESS, AUTH_FAIL, or AUTH_SRV_ERR when the system has
+	   no crypt() or does not know the hash's method
+	"""
+	fn = _libCrypt(fLog)
+	if fn is None:
+		return AUTH_SRV_ERR
+
+	try:
+		xTest = fn(sPasswd.encode('utf-8'), sHash.encode('utf-8'))
+	except ValueError:  # embedded NUL
+		return AUTH_FAIL
+
+	# NULL or a "*0" style token means the setting string was not understood
+	if (xTest is None) or xTest.startswith(b'*'):
+		fLog.write("   ERROR: The system crypt() does not support the hash "
+		           "method of this passwd entry (starts '%s')"%sHash[:4])
+		return AUTH_SRV_ERR
+
+	if hmac.compare_digest(xTest, sHash.encode('utf-8')):
+		return AUTH_SUCCESS
+	return AUTH_FAIL
+
 
 def _authCrypt(dConf, fLog, sUser, sPasswd):
 	"""Nitty gritty of user authentication"""
@@ -641,14 +718,16 @@ def _authCrypt(dConf, fLog, sUser, sPasswd):
 		if len(lLine) > 1 and lLine[0] == sUser:
 			sCrypt = ':'.join(lLine[1:])         # Passwd string may have hand a ':'
 			                                     # character in it
-			sTest = crypt.crypt(sPasswd, sCrypt)
-			
-			#fLog.write("Test Crypt: %s"%sTest)
-			
-			if sTest == sCrypt:
+			nRet = checkPasswd(fLog, sPasswd, sCrypt)
+			if nRet == AUTH_SUCCESS:
 				fLog.write("   INFO: User %s authenticated"%sUser)
+				fIn.close()
 				return AUTH_SUCCESS
-				
+			if nRet == AUTH_SRV_ERR:
+				fIn.close()
+				return AUTH_SRV_ERR
+
+	fIn.close()
 	fLog.write("   ERROR: Cipher match failure for user %s"%sUser)
 	return AUTH_FAIL
 
@@ -934,6 +1013,30 @@ class TestAddrParsing(unittest.TestCase):
 		self.assertTrue(  authByAddress(self, sAddr, ranges))
 		self.assertFalse( authByAddress(self, "192.168.1.1", ranges))
 		self.assertFalse( authByAddress(self, "2620:0:e50:1::", ranges) )
+
+	def test_single_host(self):
+		# A range without /bits is one host, not a low-bit pattern
+		self.assertTrue(  authByAddress(self, "127.0.0.1", "127.0.0.1 ::1"))
+		self.assertFalse( authByAddress(self, "201.14.82.33", "127.0.0.1 ::1"))
+		self.assertFalse( authByAddress(self, "127.0.0.3", "127.0.0.1"))
+		self.assertTrue(  authByAddress(self, "::1", "127.0.0.1 ::1"))
+		self.assertFalse( authByAddress(self, "::3", "::1"))
+		self.assertFalse( authByAddress(self, "fe80::1", "::1"))
+
+	def test_passwd_hash(self):
+		# Reference hashes: DES from 'htpasswd -d', SHA-512 crypt from the
+		# published test vector for that method (Drepper, sha-crypt.txt).
+		lGood = [
+			('test', 'XXF2OrGyU2fzk'),
+			('Hello world!', '$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3u'
+			 'BnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1'),
+		]
+		for (sPass, sHash) in lGood:
+			nRet = checkPasswd(self, sPass, sHash)
+			if nRet == AUTH_SRV_ERR:
+				self.skipTest("system crypt() lacks the method of %s"%sHash[:4])
+			self.assertEqual(nRet, AUTH_SUCCESS)
+			self.assertEqual(checkPasswd(self, sPass + 'x', sHash), AUTH_FAIL)
 
 if __name__ == '__main__':
 	unittest.main()

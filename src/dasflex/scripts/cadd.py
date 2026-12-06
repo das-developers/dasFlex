@@ -473,7 +473,7 @@ DESCRIPTION:
    sources by mission name, then by instrument name and finally by specific
    data source, but this is merely a convention.
 
-   If a "__dirinfo__.dsdf" file in encounted in a directory leading to a data
+   If a "_dirinfo_.dsdf" file in encounted in a directory leading to a data
    source dsdf file, then the "description" element in that file will be used
    in the corresponding catalog node.
 
@@ -485,7 +485,7 @@ OPTIONS:
 	
    -c FILE, --config=FILE
                Use FILE as the dasflex.conf configuration instead of locating
-               it via the environment variable DASFLEX_PREFIX
+               it via the environment variable DASFLEX_CONFIG
 
    -d IN_ROOT, --dir-to-id IN_ROOT
                Useful for importing DSDFs from an existing das2 server.  Do not
@@ -523,7 +523,7 @@ ENVIRONMENT:
 EXAMPLES:
    These examples assume that DASFLEX_CONFIG has been set.  For example via:
 
-      export DASFLEX=/var/www/dasflex/etc/dasflex.conf
+      export DASFLEX_CONFIG=/var/www/dasflex/etc/dasflex.conf
 
    1. Processing a das2 DSDF file that has localId keyword defined as 
       'Juno/WAV/Survey' within the file using the command:

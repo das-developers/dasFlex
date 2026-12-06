@@ -633,7 +633,7 @@ class DsdfParam(object):
 				#self.sType = 'string'
 
 			else:
-				raise ValueError("%s: Key %s unknown constraint type %s"(
+				raise ValueError("%s: Key %s unknown constraint type %s"%(
 					sPath, sKey, self.sContraint
 				))
 

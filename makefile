@@ -75,23 +75,21 @@ PIP_ARGS=--isolated --no-python-version-warning
 SRC:= \
 __init__.py \
 \
-handlers/__init__.py handlers/catalog.py handlers/coverage.py \
-handlers/d3data.py handlers/d3data_save.py handlers/d3form.py \
-handlers/debug.py handlers/directory.py handlers/id.py handlers/image.py \
+handlers/__init__.py handlers/catalog.py handlers/d3data.py \
+handlers/d3form.py handlers/debug.py handlers/directory.py handlers/id.py \
 handlers/info.py handlers/intro.py handlers/logo.py handlers/peers.py \
-handlers/resource.py handlers/timedata.py handlers/verify.py \
+handlers/resource.py handlers/verify.py \
 \
 scripts/cgimain.py scripts/cgilog.py scripts/websocd.py scripts/cupdate.py \
-scripts/das2test.py scripts/mkroot.py scripts/todo.py scripts/cadd.py \
+scripts/das2test.py scripts/mkroot.py scripts/cadd.py \
 scripts/queue.py \
 \
-tasks/__init__.py tasks/cachetask.py tasks/covertask.py tasks/listtask.py \
-tasks/usagetask.py \
+tasks/__init__.py tasks/cachetask.py \
 \
-util/__init__.py util/catalog.py util/convdsdf.py util/convjson.py util/formats.py \
+util/__init__.py util/catalog.py util/convdsdf.py util/formats.py \
 \
 webutil/__init__.py webutil/auth.py webutil/cache.py webutil/command.py \
-webutil/dsdf.py webutil/errors.py webutil/mime.py webutil/misc.py webutil/page.py \
+webutil/errors.py webutil/mime.py webutil/misc.py webutil/page.py \
 webutil/task.py webutil/webio.py \
 \
 root/etc/dasflex.conf.example.in \
@@ -125,8 +123,6 @@ root/Examples/Waveform/vgr_data/WFROWPFX.FMT \
 SRC_FILES:=$(patsubst %,src/dasflex/%,$(SRC)) pyproject.toml MANIFEST.in
 
 SCRIPTS:=websocd cupdate das2test mkroot cadd queue
-# Task management not yet re-implimented
-# todo
 SCRIPT_MOD:=$(patsubst %,dasflex.scripts.%,$(SCRIPTS))
 
 # ########################################################################### #

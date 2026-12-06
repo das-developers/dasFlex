@@ -370,7 +370,7 @@ def getFormatSelection(dConf, lRdrOut, bWebSockConn=False):
 		lPropOrder = ['enabled', 'nocompress']
 		dFmts['cdf'] = {
 			"label":"CDF file",
-			"title":"NASA Command Data Format file",
+			"title":"NASA Common Data Format file",
 			"mimeTypes":[dMime['cdf']['mime']],
 			#"extension":".cdf",
 			'props':{

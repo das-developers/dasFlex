@@ -220,8 +220,9 @@ def prnCatalog(U, fLog, dConf, sRelPath, dNode, fOut):
 
 	lKeys = list(dSub.keys())
 	lKeys.sort()
-	#sout(fOut, '<div id="indent30_div">')
-	sout(fOut, '<ul>')
+	# One card per sub-item, the whole card is the link.  The style sheet
+	# lays the list out as a grid (ul.cards in dasflex.css).
+	sout(fOut, '<ul class="cards">')
 	for sKey in lKeys:
 		
 		if 'label' in dSub[sKey]:
@@ -244,8 +245,8 @@ def prnCatalog(U, fLog, dConf, sRelPath, dNode, fOut):
 		if 'urls' in dSub[sKey]:
 			sSubUrl = dSub[sKey]['urls'][0].replace('.json','.html')
 
-		sout(fOut, '<li class="%s"><a href="%s">%s</a> - %s<br></li>'%(
-			sClass, sSubUrl, sName, sTitle)
+		sout(fOut, '<li class="%s"><a href="%s"><strong>%s</strong>'
+			'<span>%s</span></a></li>'%(sClass, sSubUrl, sName, sTitle)
 		)
 
 	sout(fOut, '</ul>')
@@ -1186,7 +1187,7 @@ def prnOptGroupForm(
 		else:
 			sUnits = ""
 		sout(fOut, '<br><span class="minor">'+\
-			'Vaild range is: &nbsp; %s &nbsp; to &nbsp; %s%s</span>'%(lRng[0], lRng[1], sUnits)
+			'Valid range is: &nbsp; %s &nbsp; to &nbsp; %s%s</span>'%(lRng[0], lRng[1], sUnits)
 		)
 
 	sout(fOut, '&nbsp; <span class="minor"><i>[%s]</i></span>'%sGroup)
@@ -1896,18 +1897,26 @@ def _loadJson(fLog, sInPath):
 
 def _urlToCatPath(U, dConf, fLog, sUrl):
 	"""Convert a URL back to a local catalog object path, or return None
+
+	Catalog nodes hold absolute URLs written when the source was imported,
+	using SERVER_URL from the config.  A request can arrive under another
+	spelling of the same server (http or https, an alias, an address in
+	place of a name), so the URL is accepted if it starts with either the
+	URL of this request or the configured one.
 	"""
-	sScriptUrl = U.webio.getScriptUrl(dConf)
-	#fLog.write("sScriptUrl=%s"%sScriptUrl)
-	if not sUrl.startswith(sScriptUrl):
-		return None
+	lBases = [U.webio.getScriptUrl(dConf)]
+	if dConf.get('SERVER_URL'):
+		lBases.append(dConf['SERVER_URL'].rstrip('/'))
 
-	sUrlRoot     = "%s/source"%sScriptUrl
-	sFileSysRoot = pjoin(dConf['DATASRC_ROOT'], 'root')
+	for sBase in lBases:
+		sUrlRoot = "%s/source/"%sBase
+		if sUrl.startswith(sUrlRoot):
+			sRel = sUrl[len(sUrlRoot):]
+			if '..' in sRel:
+				return None
+			return pjoin(dConf['DATASRC_ROOT'], 'root', sRel.replace('/', os.sep))
 
-	sPath = sUrl.replace(sUrlRoot, sFileSysRoot).replace('/', os.sep)
-
-	return sPath
+	return None
 
 	
 # ########################################################################## #
@@ -1990,24 +1999,13 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	
 	dReplace = {"script":sScriptUrl}
 
-	if 'STYLE_SHEET' in dConf:
-		sCssLink = "%s/static/%s"%(sScriptUrl, dConf['STYLE_SHEET'])
-	else:
-		sCssLink = "%s/static/dasflex.css"%sScriptUrl
-
+	# Browser tab: the item first, since several tabs from one site are
+	# otherwise indistinguishable
+	sTab = dNode.get('label') or sPathInfo.rsplit('/', 1)[-1].replace('.html', '')
 	if 'SITE_TITLE' in dConf:
-		sSiteId = dConf['SITE_TITLE']
-	else:
-		sSiteId = "Set SITE_TITLE in %s"%dConf['__file__']
+		sTab = "%s - %s"%(sTab, dConf['SITE_TITLE'])
+	U.page.head(dConf, sTab.replace('&', '&amp;').replace('<', '&lt;'))
 
-	pout('''<!DOCTYPE html>
-<html>
-<head>
-   <title>%s</title>
-   <link rel="stylesheet" type="text/css" media="screen" href="%s" />
-</head>
-'''%(sSiteId, sCssLink))
-	
 	pout('<body>')
 
 	#U.page.header(dConf, fLog)

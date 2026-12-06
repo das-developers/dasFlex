@@ -3,11 +3,7 @@
 import sys
 import os
 
-# Python 2/3 change
-try:
-	from ConfigParser import SafeConfigParser
-except ImportError:
-	from configparser import SafeConfigParser
+from configparser import ConfigParser
 
 ##############################################################################
 def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
@@ -26,7 +22,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 		U.webio.serverError(fLog, u"Move etc/das2peers.ini.example to %s and customize"%sPeersFile)
 		return 17
 	
-	psr = SafeConfigParser()
+	psr = ConfigParser()
 	psr.read(dConf['PEERS_FILE'])
 	
 	U.webio.pout("Content-Type: text/xml; charset=utf-8\r\n\r\n")

@@ -69,15 +69,46 @@ VIEW_LOG_URL = "log"
 # assumed to be an absolute link
 MAIN_SRV_URL = "server"
 
-# Restricting the das2_srv_cgilog program to only allow local LAN
-# traffic is part of your Apache setup.
-VIEW_LOG_ALLOW = 127.0.0.1
+# Anyone may view the activity log for their own address, it is how users
+# find out why a query failed.  Hosts in the ranges below may view the log
+# for any address.  Ranges are whitespace separated and may be IPv4 or IPv6,
+# with or without a /bits suffix (no suffix means a single host), see
+# ALLOW_TEST_FROM for examples.
+VIEW_LOG_ALLOW = 127.0.0.1 ::1
 
-# A sample dataset to use when testing the front page.  Pick your favorite
-# dataset to highlight.
+# The /debug page lists this configuration and the script environment.  It
+# is off unless enabled here, and then only answers the addresses in
+# ALLOW_DEBUG_FROM (default: 127.0.0.1 ::1).  Leave it off on public servers.
+#ENABLE_DEBUG = true
+#ALLOW_DEBUG_FROM = 127.0.0.1 ::1
+
+# The front page shows visitors how to reach this server from Autoplot,
+# python, MATLAB and shell scripts, with code that plots one data source.
+# Pick one that works for everyone, without a password.
+#
+# SAMPLE_SOURCE is its path in this server's catalog, the part of its
+# download page address between /source/ and .html.  The programs run the
+# example query the source itself provides, so no times are needed.
+SAMPLE_SOURCE = examples/spectra
+
+# The same sample for das2 clients (Autoplot), which need the das2 name of
+# the data source and a time range.
 SAMPLE_DSDF = "Examples/Spectra"
 SAMPLE_START = 1979-03-01T12:26:11
 SAMPLE_END = 1979-03-01T12:29:24
+
+# Your own content for the top of the front page: the name of a file in the
+# static directory.  An image is shown as is.  A .html file is copied into
+# the page, so it can hold anything: news, a mission patch, contact names.
+#SITE_BANNER = banner.html
+
+# Icons for the program cards on the front page.  Plain stand-in drawings
+# are used unless a file named icon_autoplot, icon_jupyter, icon_matlab or
+# icon_shell (.svg or .png) is in the static directory.  To use another file
+# name, or an image kept on another web site, name it here.  An image on
+# another site makes each visitor's browser contact that site.
+#ICON_AUTOPLOT = autoplot.png
+#ICON_MATLAB = https://some.site/matlab_logo.png
 
 # Ignore Redirects in DSDF files, useful for testing new servers
 IGNORE_REDIRECT = false
@@ -257,34 +288,23 @@ ALLOW_VALIDATE_FROM  = 127.0.0.1 ::1
 # WS_LISTEN = localhost
 # WS_PORT = 52242
 
-
 # Enable the das2 stream verification service.  This will make 
 # $SCRIPT_URL/verify a valid path and can be used for uploading
 # streams to see if they are valid.
 ENABLE_VERIFIER = false
 
-
-# PNG Image generator script, will be provided the following command line
-# arguments (with value examples):  
-#
-# in.fmt=das2.2
-# time.max=2013-03-01
-# time.min=2013-03-02
-#
-# The program must take a das2.2 stream, or Q stream on it's standard input
-# channel and output a PNG image.  See the das2-pyserver user's guide for
-# details.
-#
-#DAS_TO_PNG = autoplot_url2png.py
-
-# Turn this on to enable support for heliophysics API services
+# Heliophysics API services are not available in this version of dasFlex,
+# this keyword is ignored for now.
 #ENABLE_HAPI_SUBSYS = true
 
 # ########################################################################## #
 # Federated Catalog Integration  See docs/FedCat.md for more information.
 
-# Site wide tag (RFC-4151).  
-# SITE_CATALOG_TAG = "tag:CHANGE.ME,2021"
-
-# Site ID for references from "tag:das2.org,2012:site:/"
-# SITE_ID = mysite
+# If this server is linked into a federated das catalog provide the URI that
+# corresponds to the top level data source catalog in this server.  The code
+# samples on the front page then find data by catalog name instead of by this
+# server's address.  
+#
+# Leave it unset until the link exists, the samples would fail.
+#
+# SERVER_URI = "tag:das2.org,2012:site:/mysite"

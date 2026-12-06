@@ -1,54 +1,33 @@
-"""Default Debug Handler, we might need a way of shutting this down"""
+"""Debug handler: shows the server configuration and script environment.
+
+Everything on this page helps someone probing the server (file locations,
+the module path, every environment variable), so it is off unless the
+administrator turns it on, and then only for the listed addresses:
+
+   ENABLE_DEBUG     = true
+   ALLOW_DEBUG_FROM = 127.0.0.1 ::1     # the default
+
+Any other request is told the page does not exist.
+"""
 
 import os
 import sys
-import base64
-import crypt
-
-from os.path import join as pjoin
+import html
 
 ##############################################################################
 def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	"""See dasflex.handlers.intro.py for a decription of this function
 	interface
 	"""
-	
-	bAuth = False
-	sUser = None
-	sCrypt = None
-	if 'HTTP_AUTHORIZATION' in os.environ:
-		sAuth = os.environ['HTTP_AUTHORIZATION']
-		if sAuth.startswith('Basic') and len(sAuth) > 12:
-		
-			bAuth = True
-		
-			sAuthPlain = base64.b64decode(sAuth[5:]).decode('utf-8')
-			lAuth = sAuthPlain.split(':')
-			sUser = lAuth[0]
-			sPasswd = lAuth[1]
-			
-			if 'USER_PASSWD' in dConf and os.path.isfile(dConf['USER_PASSWD']):
-				fIn = open(dConf['USER_PASSWD'], 'r')
-			
-				for sLine in fIn:
-					sLine = sLine.strip()
-					lLine = sLine.split(':')
-					if len(lLine) > 1 and lLine[0] == sUser:
-						sCrypt = lLine[1]
-						sTest = crypt.crypt(sPasswd, sCrypt)
-						
-						if sTest == sCrypt:
-							bAuth = True
-							break
-			
-				fIn.close()
-			
-	if not bAuth:
-		U.webio.pout("Status: 401 Authorization Required\r\n")
-		U.webio.prnCorsHdrs()  # else a browser script can't even see the 401
-		U.webio.pout('WWW-Authenticate: Basic realm="Das2 Server"\r\n\r\n')
+
+	sAllow = dConf.get('ALLOW_DEBUG_FROM', '127.0.0.1 ::1')
+	sClient = os.environ.get('REMOTE_ADDR', '')
+
+	if (not U.misc.isTrue('ENABLE_DEBUG', dConf)) or \
+	   (not U.auth.authByAddress(fLog, sClient, sAllow)):
+		U.webio.notFoundError(fLog, "/debug not found")
 		return 0
-	
+
 	print("Content-Type: text/html; charset=utf-8")
 	print("")
 
@@ -67,7 +46,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	lKeys.sort()
 	for sKey in lKeys:
 		if sKey != '__file__':
-			print("<li>%s = %s</li>"%(sKey, dConf[sKey]))
+			print("<li>%s = %s</li>"%(sKey, html.escape(str(dConf[sKey]))))
 	print("</ul>")
 		
 	print("<p>Here's the script environment</p>")
@@ -75,18 +54,14 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 	lKeys = list(os.environ.keys())
 	lKeys.sort()
 	for sKey in lKeys:
-		print("<li>%s = %s</li>"%(sKey, os.getenv(sKey)))
+		print("<li>%s = %s</li>"%(html.escape(sKey), html.escape(os.getenv(sKey, ''))))
 	print("</ul>")
 	
-	print("<p>Here's the User info</p>")
-	print("<ul><li>login = %s</li>"%sUser)
-	print("<li>crypt = %s</li></ul>"%sCrypt)
-	
-	
+
 	print("<p>Here's the form data</p>")
 	print("<ul>")
 	for sKey in form.keys():
-		print("<li>%s = %s</li>"%(sKey, form.getfirst(sKey, "None").lower()))
+		print("<li>%s = %s</li>"%(html.escape(sKey), html.escape(str(form.getfirst(sKey, "None")))))
 	print("</ul>")
 	
 	print("<p>Here's the python module path</p>")

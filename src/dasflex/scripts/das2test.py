@@ -53,10 +53,7 @@ def getConf(sConfPath):
 		return None
 
 	# Yes, the Das2 server config files can contain unicode characters
-	if sys.version_info[0] == 2:
-		fIn = codecs.open(sConfPath, 'rb', encoding='utf-8')
-	else:
-		fIn = open(sConfPath, 'r')
+	fIn = open(sConfPath, 'r', encoding='utf-8')
 	
 	dConf = {}
 	nLine = 0
