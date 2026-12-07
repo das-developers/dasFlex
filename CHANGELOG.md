@@ -3,7 +3,7 @@
 Notable changes to dasFlex.  Newest first.  This is a summary for people
 who run a server, not a full history; `git log` has the rest.
 
-## Unreleased
+## [0.3.0] - 2026-12-07
 
 ### Added
 
@@ -93,6 +93,12 @@ who run a server, not a full history; `git log` has the rest.
 - `dasflex_workd` at its default log level writes a line when a task
   starts and when it ends.  `-l debug` logs every command as before.
 
+- The dasFlex logo on server and log pages links to the server's front
+  page, not das2.org.
+
+- A data source's form shows the request URL it will send, kept current
+  as options change, for copying into scripts.
+
 - **`dasflex_cadd` is now `dasflex_import` and `dasflex_cupdate` is now
   `dasflex_update`.**  
 
@@ -128,6 +134,11 @@ who run a server, not a full history; `git log` has the rest.
   used it; cache files on disk are not affected.
 
 ### Fixed
+
+- The Download button on a data source's form did nothing unless the
+  server was mounted two levels deep, as `/das/server` is.  Downloads now
+  use the browser's own download bar, failures show as a page, and the
+  form works again for the next download.
 
 - A `#` inside a quoted value in dasflex.conf was taken as the start of a
   comment, which cut `CONTACT_EMAIL` values written with `&#45;` short.

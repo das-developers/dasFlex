@@ -51,6 +51,11 @@ A dasFlex server has only been tested on Linux.  It needs:
 2. Apache2, any remotely recent version, with either `mod_wsgi` or `mod_cgi`
 3. Redis, for background tasks such as cache building
 
+On **RHEL**, Rocky or Alma Linux read the
+[Expanded setup guide for RHEL](docs/rhel_install.md) too.  It covers
+SELinux, which *stops* a default install from working, and the package
+names that differ between versions.
+
 Everything else comes from PyPI, including
 [das3py](https://github.com/das-developers/das3py) and the
 [das2C](https://github.com/das-developers/das2C) stream programs:
@@ -274,7 +279,8 @@ once those files exist.  They are built in the background by
 runs fine without it; queries are then always answered by the readers.
 
 ```bash
-$ sudo dnf install redis && sudo systemctl enable --now redis    # RHEL
+$ sudo dnf install redis && sudo systemctl enable --now redis    # RHEL 9
+$ sudo dnf install valkey && sudo systemctl enable --now valkey  # RHEL 10
 $ sudo apt install redis-server                                  # Debian
 ```
 Then install `$ROOT/etc/dasflex_workd.service.example` as a systemd unit,

@@ -49,6 +49,6 @@ keywords:
 # GitHub's "Cite this repository" button, so keep the two in step.  Zenodo
 # takes the version from the release tag.  Tags v0.1.0 and v0.2.0 predate
 # the Zenodo hook and get no DOI; the first GitHub Release does.
-# version: 0.3.1
-# date-released: YYYY-MM-DD
+version: 0.3.0
+date-released: 2026-12-07
 # doi: 10.5281/zenodo.NNNNNNN

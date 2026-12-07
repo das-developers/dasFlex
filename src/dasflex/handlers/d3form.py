@@ -139,27 +139,6 @@ def _getPropDataType(dProp, dParams):
 			dFlag = dParams[sParam]['flags'][sFlag]
 			if 'type' in dFlag: return dFlag['type']
 
-# Primarily for finding xorGroup names 
-def _searchNestedDict(fLog, d, l):
-	"""
-    Searches for a key in a nested dictionary.
-    
-    :param d: The dictionary to search.
-    :param l: The key to search for.
-    :return: element of key if the key is found, None otherwise.
-    """
-	if hasattr(d,'items'): # hasattr(var,'items') for python 3
-		for k, v in d.items(): # var.items() for python 3
-			if k == l:
-				yield v
-			if isinstance(v, dict):
-				for result in _searchNestedDict(fLog, v, l):
-					yield result
-			elif isinstance(v, list):
-				for di in v:
-					for result in _searchNestedDict(fLog, di, l):
-						yield result
-
 def _fmtGranny(s):
 	"""
 	Replace instances of !a!n with <sup></sup> and !b!n with <sub></sub>
@@ -554,24 +533,6 @@ def _hostSimpleName(sBase):
 	n = sLow.find('?')
 	if n != -1: return sLow[:n]
 	return sLow
-
-def _setHidden(fOut, dBaseUrls):
-	"""Go through the base URLs see if they have any keys already set, if so
-		we'll need hidden form parameters to cover those as well
-	"""
-	dHidden = {}
-	for sUrl in dBaseUrls:
-		n = sUrl.find('?')
-		if n == -1: continue
-
-		lQuery = sUrl[n+1:].split('&')
-		for sPair in lQuery:
-			lPair = [s.strip() for s in sPair.split("=")]
-			if (len(lPair) > 1) and lPair[0] not in dHidden:
-				dHidden[lPair[0]] = lPair[1]
-
-	for sKey in dHidden:
-		sout(fOut, '<input type="hidden" name="%s" value="%s">'%(sKey, dHidden[sKey]))
 
 def _addInCtrlId(dParam, sId):
 	"""Append and input control ID to an HTTP param"""
@@ -1330,23 +1291,12 @@ def prnHttpSource(U, fLog, dConf, dSrc, fOut):
 	   parameter in 'httpParams'.  If the parameter is a FLAG_SET, then the
 	   control ID is added to the flag entry instead of the top level. 
 	
-	5. After all fake controls are generated, 'httpParams' is parsed and all
-	   'httpParams' with a control ID attached are created as hidden text 
-	   entry forms that are themselves nameless.  The to-potentially-be-submitted
-	   controls are created with the following ids:
-	
-     	   prefix + httpParams name
-	
-	6. An onSubmit function is generated for the form with the following 
-	   name:
-	
-	      prefix + "_OnSubmit"
-	
-	   and the httpParmas element is added as a variable.  When called 
-	   onSubmit inspects the controls registered in 'httpParams' and sets
-	   new control values.  Finally the output controls that have data 
-	   values are given a name so that they can be submitted, and the 
-	   input radio controls have thier names removed.
+	5. Each 'httpParams' entry that some control feeds is marked '_out'.
+
+	6. A function named prefix + "_url" is generated with 'httpParams' as a
+	   variable.  It reads the registered controls and returns the request
+	   URL; the Download buttons go to that URL.  The form is only read,
+	   never changed, so it works again after each download.
 
 	...whew
 
@@ -1418,18 +1368,14 @@ def prnHttpSource(U, fLog, dConf, dSrc, fOut):
 				))
 		sout(fOut, "</p>")
 
-	# Leave the form action blank, we'll set it depending on which submit
-	# button is used.
+	# The form is only read by the script below, it is never submitted.
+	# onsubmit stops Enter in a text box from sending it anyway.
 	sBaseUri = bname(dSrc['_url']).replace('.json','')
 	sFormId = "%s_download"%sBaseUri
-	sout(fOut, '<form id="%s">'%sFormId)
+	sout(fOut, '<form id="%s" onsubmit="return false;">'%sFormId)
 
-	# Go through the base URLs see if they have any keys already set, if so
-	# we'll need hidden form parameters to cover those as well
 	if 'baseUrls' not in dProto:
 		return _missingKeyError(fOut, 'protocol:baseUrls', dSrc['_url'])
-	
-	_setHidden(fOut, dProto['baseUrls'])
 
 	dParams = None
 	if 'httpParams' in dProto: dParams = dProto['httpParams']
@@ -1595,9 +1541,10 @@ def prnHttpSource(U, fLog, dConf, dSrc, fOut):
 		fLog.write('INFO: Output format is not selectable.')
 
 
-	# Stage 4, inspect httpParams and output hidden controls with no name.
+	sUrlId = None   # the "Request URL" line, written below the form
+
+	# Stage 4, mark the httpParams that some control feeds
 	if dParams and (nSettables > 0):
-		nSettables = 0
 		for sParam in dParams:
 			dParam = dParams[sParam]
 			if 'type' not in dParam: continue
@@ -1605,274 +1552,148 @@ def prnHttpSource(U, fLog, dConf, dSrc, fOut):
 			bOut = False
 			if dParam['type'] == 'FlagSet':
 				if 'flags' not in dParam: continue
-				
 				for sFlag in dParam['flags']:
-					dFlag = dParam['flags'][sFlag]
-					if '_inCtrlId' in dFlag:
+					if '_inCtrlId' in dParam['flags'][sFlag]:
 						bOut = True
 						break
-			
-			# If one boolean UI control set's a particular enum value then it needs
-			# to record that pval in it's interface description
-			#elif dParam['type'] == 'enum':
-			#	if 'enum' not in dParam: continue
-			#	
-			#	for sItem in dParam['enum']:
-			#		dItem = dParam['enum'][sItem]
-			#		if '_inCtrlId' in dItem:
-			#			bOut = True
-			#			break
-			else:
-				if '_inCtrlId' in dParam: bOut = True
+			elif '_inCtrlId' in dParam:
+				bOut = True
 
-			if bOut:
-				sCtrlId = "%s_%s"%(sBaseUri, sParam)
-				sout(fOut, '<input type="hidden" id="%s">'%sCtrlId)
-				dParam['_outCtrlId'] = sCtrlId
+			if bOut: dParam['_out'] = True
 
+		# Stage 5, the script that turns the form into a request URL.  One
+		# copy per form, its names carry the form's prefix so several forms
+		# can share a page.
+		lBases = [sB for sB in dProto['baseUrls'] if not sB.startswith('ws')]
 
-		# Stage 5, write the javascript that will be used on submit
-		sFuncName = "%s_onSubmit"%sBaseUri
-		sJson = json.dumps(dParams, ensure_ascii=False, indent=2, sort_keys=True)
-		sNamePrefix = "%s_"%sBaseUri
+		sout(fOut, '<div class="center">')
+		for sBase in lBases:
+			sLabel = "Download"
+			if len(lBases) > 1:
+				sLabel = "Download from %s"%_hostSimpleName(sBase)
+			sout(fOut, '<button type="button" onclick="%s_download(%s);">%s</button>'%(
+				sBaseUri, html.escape(json.dumps(sBase), quote=True), sLabel
+			))
+		sout(fOut, '</div>')
 
-		gGroup = _searchNestedDict(fLog, dSrc, 'xorGroup')
-		sXorGroupName = ''
-		try:
-			for sResult in gGroup:
-				sXorGroupName += 'lKeep.push("%s%s");\n'%(sNamePrefix,sResult)
-		except Exception as ex:
-			sXorGroupName += ""
-		finally:
-			gGroup.close()
+		# The request the first button makes, kept current by the script.
+		# People copy it into scripts and curl.
+		if lBases: sUrlId = "%s_request"%sBaseUri
 
 		sout(fOut, """
 <script>
-function %s(sActionUrl) {
-   	const dParams = %s;
-	
-	// Strip this from outgoing control id's, to get the output control
-	// name.  It was added to keep out controls from different forms separate.
-	let sNamePre = "%s";
-	let lKeep = [];
-	%s
-	for(let sParam in dParams){
-		let dParam = dParams[sParam]
-		
-		if(!("_outCtrlId" in dParam)) continue;
-		let ctrlOut = document.getElementById(dParam["_outCtrlId"]);
-		let sOutName = dParam["_outCtrlId"].replace(sNamePre, "");
-		lKeep.push(sOutName);
-		
-		// Flagset parameters, the most complicated ones
-		if( ('type' in dParam) && (dParam['type'] == 'FlagSet')){
-		
-			if( !('flags' in dParam) ) continue;
-			
-			let dFlags = dParams[sParam]['flags'];
-			let sOutVal = "";
-			let sOutSep = " ";
-			if( 'flagSep' in dParam) sOutSep = dParam['flagSep'];
-			
-			for(let sFlag in dFlags){
-				let dFlag = dFlags[sFlag];
-				if( !('_inCtrlId' in dFlag) ) continue;
-				
-				// Multiple controls may be trying to set my value.  Take the one
-				// that is not disabled and does not provide an excluded value.
-				let ctrlIn = null;
-				for(let i = 0; i < dFlag['_inCtrlId'].length; i++ ){
-					let sInId = dFlag["_inCtrlId"][i];
-					ctrlIn = document.getElementById(sInId);
-					if(ctrlIn.disabled)
-						continue;
+// Return the request URL for the form's current settings.  The form is only
+// read here, never changed, so it works again after every download.
+function %(pre)s_url(sBase) {
+	const dParams = %(json)s;
 
-					// See if this value is one of the ignorables
-					if('_inIfCtrlNotVal' in dFlag){
-						if(dFlag['_inIfCtrlNotVal'].includes(ctrlIn.value))
-							continue;
-					}
+	// Can this control supply a value?  Not if it is missing, greyed out, or
+	// shows a value the source definition says to treat as "not given".
+	function usable(ctrl, dSpec) {
+		if (!ctrl || ctrl.disabled) return false;
+		if (("_inIfCtrlNotVal" in dSpec) && dSpec["_inIfCtrlNotVal"].includes(ctrl.value))
+			return false;
+		return true;
+	}
 
-					// Check boxes and friends
-					if((ctrlIn.type == 'checkbox')||(ctrlIn.type == 'radio')){
-						if( ctrlIn.checked == true){
+	// Check boxes and radio buttons give their value only when checked.
+	function isBool(ctrl) { return (ctrl.type == "checkbox") || (ctrl.type == "radio"); }
 
-							// Extra work to build up the flag value
-							if((sOutSep.length > 0)&&(sOutVal.length > 0)) sOutVal += sOutSep;
-							if('prefix' in dFlag) sOutVal += dFlag['prefix'];
-
-							// Now if the flag has a value, set it otherwise pass through
-							// the control value
-							if('value' in dFlag) 
-								sOutVal += dFlag['value'];
-							else
-								sOutVal += ctrlIn.value;
-						}
-					}
-					else{
-						if( ctrlIn.value.length > 0){
-
-							// Extra work to build the flag value
-							if((sOutSep.length > 0)&&(sOutVal.length > 0)) sOutVal += sOutSep;
-							if('prefix' in dFlag) sOutVal += dFlag['prefix'];
-
-							// Not a boolean control, just pass through the value
-							sOutVal += ctrlIn.value;					
-						} 
-					}
-					
-					// break; Why was this here?
+	// A FlagSet value is built from many controls, for example
+	// "10khz,no-ion": each checked box or filled-in field adds its piece.
+	function flagSetVal(dParam) {
+		let sSep = ("flagSep" in dParam) ? dParam["flagSep"] : " ";
+		let sOut = "";
+		let dFlags = dParam["flags"] || {};
+		for (let sFlag in dFlags) {
+			let dFlag = dFlags[sFlag];
+			for (let sId of (dFlag["_inCtrlId"] || [])) {
+				let ctrl = document.getElementById(sId);
+				if (!usable(ctrl, dFlag)) continue;
+				let sVal;
+				if (isBool(ctrl)) {
+					if (!ctrl.checked) continue;
+					sVal = ("value" in dFlag) ? dFlag["value"] : ctrl.value;
 				}
-			}
-			
-			// After looping through all the flags, set control name if we have a value
-			if(sOutVal.length > 0){
-				ctrlOut.name = sOutName;
-				ctrlOut.value = sOutVal;
-			}
-		}
-		
-		// TODO: Enum parameters
-		//else if ('type' in dParam) and (dParam['type'] == 'enum')){
-		//
-		//
-		//
-		//}
-		
-		// Generic parameters
-		else {
-			
-			if(!("_inCtrlId" in dParam)) continue;
-
-			// Multiple controls might be trying to set my value, look at all of
-			// them, excluding disabled controls
-			var ctrlIn = null;
-			for(let i = 0; i < dParam['_inCtrlId'].length; i++ ){
-				var sInId = dParam["_inCtrlId"][i];
-				ctrlIn = document.getElementById(sInId);
-				if(ctrlIn.disabled ) 
-					continue;
-
-				// See if this value is one of the ignorables
-				if('_inIfCtrlNotVal' in dParam){
-					if(dParam['_inIfCtrlNotVal'].includes(ctrlIn.value))
-						continue;
-				}
-
-				// Check boxes...
-				if((ctrlIn.getAttribute("type") == "checkbox")||
-				   (ctrlIn.getAttribute("type") == "radio")){
-					if(ctrlIn.checked == true){
-						ctrlOut.value = ctrlIn.value;
-						ctrlOut.name = sOutName;
-					}
-				} 
 				else {
-					if(ctrlIn.value.length > 0){
-						ctrlOut.value = ctrlIn.value;
-						ctrlOut.name = sOutName;
-					}
+					if (ctrl.value.length == 0) continue;
+					sVal = ctrl.value;
 				}
-				
-				// break; Why was this here?
+				if ((sSep.length > 0) && (sOut.length > 0)) sOut += sSep;
+				if ("prefix" in dFlag) sOut += dFlag["prefix"];
+				sOut += sVal;
 			}
 		}
+		return sOut;
 	}
 
-	// To finalize, iterate over all values to be submitted by the form.  If 
-	// they ain't one of my output values, disable them.
-	elForm = document.getElementById('%s');
-	for(let i in elForm.elements){
-		let sName = elForm.elements[i].name;
-		if((sName != "") && (! lKeep.includes(sName)))
-			elForm.elements[i].name = "";
+	// Any other parameter takes one value.  If several controls can set it,
+	// the last usable one in the list wins.
+	function plainVal(dParam) {
+		let sOut = "";
+		for (let sId of (dParam["_inCtrlId"] || [])) {
+			let ctrl = document.getElementById(sId);
+			if (!usable(ctrl, dParam)) continue;
+			if (isBool(ctrl)) { if (ctrl.checked) sOut = ctrl.value; }
+			else if (ctrl.value.length > 0) sOut = ctrl.value;
+		}
+		return sOut;
 	}
 
-	elForm.action = sActionUrl;
+	// new URL() splits an address into its parts, searchParams is the part
+	// after the "?".  It escapes values as needed (the ":" in 12:26:11 for
+	// one), and keys already in sBase are kept.
+	let url = new URL(sBase, document.baseURI);
+	for (let sParam in dParams) {
+		let dParam = dParams[sParam];
+		if (!dParam["_out"]) continue;
+		let sVal = (dParam["type"] == "FlagSet") ? flagSetVal(dParam) : plainVal(dParam);
+		if (sVal.length > 0) url.searchParams.set(sParam, sVal);
+	}
+	return url.href;
 }
+
+// An ordinary page change, not fetch().  Data replies carry
+// "Content-Disposition: attachment", so the browser streams the file to disk
+// with its own download bar and this page stays.  A request refused before
+// any data was sent comes back as an HTML page and shows in the tab; Back
+// returns here with the form as it was.
+//
+// A button that is not a submit button skips the browser's own check of
+// "required" fields, so ask for it here: reportValidity() marks the first
+// empty one and returns false.
+function %(pre)s_download(sBase) {
+	if (!document.getElementById("%(form)s").reportValidity()) return;
+	window.location.assign(%(pre)s_url(sBase));
+}
+
+// Keep the "Request URL" line current.  "input" fires while typing, "change"
+// when a box or menu changes; both bubble up to the form, so one listener on
+// the form hears every control.  "pageshow" covers coming back with Back,
+// when the browser may restore the form without running the page again.
+// The line comes after this script in the page, so wait for the page to be
+// read in full (DOMContentLoaded) before looking for it.
+document.addEventListener("DOMContentLoaded", function () {
+	const elShow = document.getElementById("%(urlid)s");
+	if (!elShow) return;
+	const sBase = %(base)s;
+	function show() {
+		let sUrl = %(pre)s_url(sBase);
+		elShow.href = sUrl;
+		elShow.textContent = sUrl;
+	}
+	const elForm = document.getElementById("%(form)s");
+	elForm.addEventListener("input", show);
+	elForm.addEventListener("change", show);
+	window.addEventListener("pageshow", show);
+	show();
+});
 </script>
-		"""%(sFuncName, sJson, sNamePrefix, sXorGroupName, sFormId))
-		
-		# Make one submit function per base url that starts with https
-		sout(fOut, '<div class="center">')
-		for sBase in dProto['baseUrls']:
-
-			if sBase.startswith('ws'): continue  # Ignore websocket sources for regular browsers
-
-			sLabel = "Download"
-			if len(dProto['baseUrls'])	> 1:
-				sLabel = "Download from %s"%_hostSimpleName(sBase)
-
-			sout(fOut, '<input type="submit" value="%s" onclick=\'%s("%s");\'>'%(
-				sLabel, sFuncName, _getAction(sBase) 
-			))
-		sout(fOut, '</div>')
-	
-	sOutFile = """
-	(components.length < 10) ?
-		`tr-${components[5].slice(0,3)}_${components[6]}_${components[7]}_${components[8].replace("-","")}`
-		:
-		`tr-${components[5].slice(0,3)}_${components[6]}_${components[7]}-${components[8].replace("-","")}_${components[9].replace("_","-")}`;
-	"""
-	
-	sFetchForm = """
-<script>
-  document.getElementById('%s').addEventListener('submit', function(event) {
-    event.preventDefault(); // Prevent default form submission
-
-    // Prepare form data
-    let formData = new FormData(this);
-    let urlBuilder = event.target.action+"?";
-    let components = event.target.action.split("/");
-    let expectedResponseName = %s;
-    let count = 0;
-    let entries = {};
-	let lKeep = [];
-	%s
-	// Iterate over form data and append to URL
-    for (var pair of formData.entries()) {
-      if(lKeep.includes(pair[0])){
-        continue;
-      }
-      
-      urlBuilder += `${count===0?"":"&"}${pair[0]}=${pair[1]}`;
-      count++;
-
-	  // Save the entries for the file name
-      if(pair[0] === "read.apid" || pair[0].includes("read.time") || pair[0] ==="format.type"){
-        entries[pair[0]] = pair[1];
-      }
-    }
-
-	// Append the format type to the URL
-    expectedResponseName += `-${entries["read.apid"]}_${entries["read.time.min"]}_${entries["read.time.max"]}.${entries["format.type"]}`;
-
-    // Fetch API to send the form data
-    fetch(urlBuilder, {
-      method: 'GET',
-    })
-    .then(response => {      
-	  if(response.headers.get("content-disposition")) {
-	  	expectedResponseName=response.headers.get("content-disposition").split("filename=")[1].replace("\\\"", "").replace("\\\"","");
-	  }
-      return response.blob()}) // Convert response to Blob
-    .then(blob => {
-      // Create a temporary link element
-      const tempLink = document.createElement('a');
-      tempLink.href = window.URL.createObjectURL(blob);
-      tempLink.setAttribute('download', expectedResponseName); // Set the file name
-      tempLink.style.display = 'none';
-      document.body.appendChild(tempLink);
-      tempLink.click(); // Programmatically click the link to trigger the download
-	  URL.revokeObjectURL(tempLink.href);
-      document.body.removeChild(tempLink); // Clean up
-    })
-    .catch(error => console.error('Error:', error));
-    
-  });
-</script>
-"""%(sFormId, sOutFile, sXorGroupName)
-	sout(fOut, sFetchForm)
+"""%{
+			'pre':sBaseUri, 'urlid':sUrlId or "", 'form':sFormId,
+			'json':json.dumps(dParams, ensure_ascii=False, indent=2, sort_keys=True),
+			'base':json.dumps(lBases[0] if lBases else "")
+		})
 
 	sout(fOut, '</form>\n<br>')
 
@@ -1882,6 +1703,10 @@ function %s(sActionUrl) {
 	#sout(fOut, '<i>Source definition: &nbsp; <a href="%s">%s</a></i>'%(
 		dSrc['_url'], dSrc['_url']
 	))
+	if sUrlId:
+		sout(fOut, '<br><span class="minor" style="overflow-wrap: anywhere;">'
+			'Request URL: &nbsp; <a id="%s" href=""></a></span>'%sUrlId
+		)
 	
 	if 'uris' in dSrc and len(dSrc['uris']) > 0:
 		sout(fOut, '<br>Permanent IDs:')

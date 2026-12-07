@@ -322,17 +322,20 @@ def sidenav(dConf, fLog, bAddExtra=False):
 # ########################################################################## #
 
 def lockup(dConf, sBaseUrl=None):
-	"""The das3 dasFlex name plate as a link to das2.org.
+	"""The das3 dasFlex name plate as a link to this server's front page.
 
 	Two copies of the plate are written, blue and gold, one on top of the
 	other; the style sheet shows the gold one under the mouse.
 
+	:param sBaseUrl: the main server's URL, for pages that are not served
+	   from it (the log viewer).  By default the URL of the running script.
 	:returns: the html as a string
 	"""
-	return '''<a class="lockup" href="https://das2.org">
+	if sBaseUrl is None: sBaseUrl = webio.getScriptUrl()
+	return '''<a class="lockup" href="%s/">
 <img src="%s" alt="das3 dasFlex">
 <img class="hover" src="%s" alt="">
-</a>'''%(staticUrl(dConf, 'dasflex_lockup.png', sBaseUrl),
+</a>'''%(sBaseUrl, staticUrl(dConf, 'dasflex_lockup.png', sBaseUrl),
 		staticUrl(dConf, 'dasflex_lockup_gold.png', sBaseUrl))
 
 # ########################################################################## #

@@ -12,7 +12,7 @@
 #   PY_VER
 
 # Make sure this matches with pyproject.toml
-VERSION:=0.3.0rc1
+VERSION:=0.3.0
 
 ifeq ($(PY_BIN),)
 PY_BIN=$(shell which python)
