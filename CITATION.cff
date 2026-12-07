@@ -51,4 +51,4 @@ keywords:
 # the Zenodo hook and get no DOI; the first GitHub Release does.
 version: 0.3.0
 date-released: 2026-12-07
-# doi: 10.5281/zenodo.NNNNNNN
+doi: 10.5281/zenodo.24958051
