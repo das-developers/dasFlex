@@ -10,8 +10,6 @@
 #
 #   N_ARCH
 #   PY_VER
-#
-# though N_ARCH is still set for older install methods.
 
 # Make sure this matches with pyproject.toml
 VERSION:=0.2.0
@@ -30,21 +28,6 @@ endif
 
 # Directory for the test server
 TEST_SRV:=test_srv
-
-# ########################################################################### #
-# Pickup the das2C utilities, assume they are next door
-DAS2C_PATH=$(abspath ../das2C/build.$(N_ARCH))
-DAS2C_BINS=das1_ascii das1_bin_avg das2_ascii das2_bin_avg das2_bin_avgsec \
- das2_bin_peakavgsec das2_bin_ratesec das2_cache_rdr das2_from_das1 \
- das2_from_tagged_das1 das2_hapi das2_histo das2_psd das3_cdf das3_csv \
- das3_text das3_bin_avgsec das3_cache_rdr das3_from_das2
-
-DAS2C_LIBS=libcdf.so
-
-DAS2C_TEST_PROGS=$(patsubst %,test_srv/bin/%,$(DAS2C_BINS))
-DAS2C_TEST_LIBS=$(patsubst  %,test_srv/lib/%,$(DAS2C_LIBS))
-
-# ########################################################################### #
 
 # ########################################################################### #
 # Try to predict our own wheel name.  This is a fool's game but most standard
@@ -68,6 +51,17 @@ VENV_MOD:=venv
 # a named wheel older than the pyproject.toml minimum gets upgraded from
 # PyPI when dasflex itself is installed.
 DAS_WHEEL=
+
+# Where test_srv gets the das2C stream programs (das2_bin_avgsec, das3_cdf
+# and so on).  Left empty, pip resolves the das3-tools requirement in
+# pyproject.toml from PyPI and the programs land in test_srv/bin.  Nothing
+# is copied from a das2C checkout any more.  To test against a local build
+# of the package instead, name its wheel, for example:
+#
+#   make test TOOLS_WHEEL=../dasPackage/dist/das3_tools-3.0.10-py3-none-manylinux_2_28_x86_64.whl
+#
+# The same caveat applies as for DAS_WHEEL.
+TOOLS_WHEEL=
 
 PIP_ARGS=--isolated --no-python-version-warning
 
@@ -113,6 +107,9 @@ root/Examples/Model.dsdf.in \
 root/Examples/Model/reader.py \
 root/Examples/Chirp.dsdf.in \
 root/Examples/Chirp/reader.py \
+root/Examples/Das1.dsdf.in \
+root/Examples/Das1/reader.py \
+root/Examples/Das1/cassini_jupiter_2000-12-30.bin \
 root/Examples/Spectra/reader.sh.in \
 root/Examples/Spectra.dsdf.in \
 root/Examples/Waveform/reader.py \
@@ -130,16 +127,6 @@ SRC_FILES:=$(patsubst %,src/dasflex/%,$(SRC)) pyproject.toml MANIFEST.in
 
 SCRIPTS:=websocd cupdate das2test mkroot cimport queue workd
 SCRIPT_MOD:=$(patsubst %,dasflex.scripts.%,$(SCRIPTS))
-
-# ########################################################################### #
-# Implicit rule to copy over test das2C bins and the CDF library
-
-$(TEST_SRV)/bin/%:$(DAS2C_PATH)/%
-	cp -p $< $@
-
-$(TEST_SRV)/lib/%:$(DAS2C_PATH)/%
-	cp -p $< $@
-
 
 # ########################################################################### #
 
@@ -172,13 +159,18 @@ build_venv/.complete:
 # stale code in test_srv.  The first install pulls in dependencies, the
 # second (--no-deps) forces in the freshly built wheel.  A single
 # --force-reinstall with deps would also reinstall every dependency,
-# replacing a local DAS_WHEEL das3py with the PyPI one.
+# replacing a local DAS_WHEEL das3py with the PyPI one.  A TOOLS_WHEEL
+# is handled the same way.
 test_srv:dist/$(WHEEL_FILE)
 	$(PY_BIN) test/check_py.py $(TEST_SRV) $(DAS_WHEEL)
 	$(PY_BIN) -m $(VENV_MOD) $(TEST_SRV)
 ifneq ($(DAS_WHEEL),)
 	./test_srv/bin/python -m pip install $(PIP_ARGS) $(abspath $(DAS_WHEEL))
 	./test_srv/bin/python -m pip install $(PIP_ARGS) --force-reinstall --no-deps $(abspath $(DAS_WHEEL))
+endif
+ifneq ($(TOOLS_WHEEL),)
+	./test_srv/bin/python -m pip install $(PIP_ARGS) $(abspath $(TOOLS_WHEEL))
+	./test_srv/bin/python -m pip install $(PIP_ARGS) --force-reinstall --no-deps $(abspath $(TOOLS_WHEEL))
 endif
 	./test_srv/bin/python -m pip install $(PIP_ARGS) dist/$(WHEEL_FILE)
 	./test_srv/bin/python -m pip install $(PIP_ARGS) --force-reinstall --no-deps dist/$(WHEEL_FILE)
@@ -240,13 +232,13 @@ test_cdf:
 	./test_srv/bin/python test/cut_http_hdrs.py test_data/waveform.cdf
 	./test_srv/bin/das_cdfinfo test_data/waveform.cdf
 
-test_data: $(DAS2C_TEST_LIBS) $(DAS2C_TEST_PROGS) test_random test_model test_das1 test_avg test_csv test_cdf
+test_data: test_random test_model test_das1 test_avg test_csv test_cdf
 
 # End-to-end cache spot check: push a task for the builtin spectra
 # example, drain it with the worker, verify the block on disk.  Needs
 # a reachable redis broker (WORK_QUEUE_CONN in test_srv's conf); skips
 # politely when there is none so offline builds stay green.
-cache_test: $(DAS2C_TEST_LIBS) $(DAS2C_TEST_PROGS)
+cache_test:
 	./test/cache_test.sh
 
 test:test_srv test_dsdf test_das2 test_forms test_data

@@ -85,8 +85,6 @@ def copySub(path, sStripTo, sRep, dRep):
 		if subPath.is_dir():
 			copySub(subPath, sStripTo, sRep, dRep)
 		else:
-			print(str(subPath), sStripTo, sRep)
-			
 			sDest = str(subPath)
 			i = sDest.find(sStripTo)
 			n = len(sStripTo) + 1
@@ -113,7 +111,7 @@ def main():
 	)
 	psr.add_argument(
 		'-c','--catalog-dir', default=None, help="Set the data source catalog directory."+\
-		" Defaults to ROOT/catalog. This is where dasflex_addsrc will write data"+\
+		" Defaults to ROOT/catalog. This is where dasflex_import will write data"+\
 		" source definition files.", dest="sCatDir", metavar="DIR"
 	)
 	psr.add_argument(
@@ -133,34 +131,43 @@ def main():
 			"Defaults to $ROOT/lib", dest="sLibPath", metavar="PATH"
 		)
 
+	# pip puts the das2C stream programs (package das3-tools) and the
+	# dasflex programs in the directory of the python that runs this
+	# script.  That is $ROOT/venv/bin for a server set up as the README
+	# says, not $ROOT/bin, so it has to be on the path, and first.
 	sExeDir = dname(sys.executable)
 	if platform.system() != 'Windows':
-		#sDef = "$ROOT/bin:%s:/usr/bin"%sExeDir
-		sDef = "$ROOT/bin:/usr/bin"
-		sTight = "$ROOT/bin"
+		sDef = "%s:$ROOT/bin:/usr/bin"%sExeDir
+		sTight = sExeDir
 	else:
+		# $ROOT here too, it is the text main() replaces with the root
 		sWinDir = os.getenv('systemroot')
-		#sDef = "%%ROOT%%\\bin;%s\\;%s\\System32"%(sExeDir, sWinDir)
-		sDef = "%%ROOT%%\\bin;%s\\System32"%sWinDir
-		sTight = "%%ROOT%%\\bin"
+		sDef = "%s;$ROOT\\bin;%s\\System32"%(sExeDir, sWinDir)
+		sTight = sExeDir
+
+	# argparse runs help text through the % operator, so a '%' that came in
+	# with a directory name has to be doubled to be printed
+	def _inHelp(sText): return sText.replace('%', '%%')
+
 	psr.add_argument(
 		'-b','--bin-path', default=sDef, metavar="PATH", dest="sBinPath",
 		help="Set the path for any reducers or other sub-programs launched by dasFlex."+\
-		" Defaults to: '%s'."%sDef + " For tighter security you can restrict this to "+\
-		"just %s"%sTight
+		" Defaults to: '%s'."%_inHelp(sDef) + " For tighter security you can "+\
+		"restrict this to just %s"%_inHelp(sTight)
 	)
 	# Walk up stack to SOMEPLACE from SOMPLACE/dasflex/scripts/mkroot.py
 	sDef = dname(dname(dname(os.path.abspath(inspect.stack()[0][1]))))
 	psr.add_argument(
 		'-p','--py-path', default=sDef, help="Set the module path for dasFlex components."+\
-		" Defaults to: '%s'.  There is rarely a reason to change this"%sDef, dest="sPyPath",
-		metavar="PATH"
+		" Defaults to: '%s'.  There is rarely a reason to change this"%_inHelp(sDef),
+		dest="sPyPath", metavar="PATH"
 	)
 
 	psr.add_argument(
 		'-n','--no-examples', default=True, action="store_false", dest="bExamples",
-		help="Do not install example data sources in the catalog.  Note: You can "+\
-		" remove examples simply by deleting them and re-running dasflex_update"
+		help="Do not copy the example data source definitions and readers to "+\
+		"ROOT/dsdf/Examples.  They are not put in the catalog either way, that "+\
+		"takes dasflex_import."
 	)
 	psr.add_argument(
 		'ROOT', help="The root directory for this dasFlex web-service end point.",
@@ -185,7 +192,7 @@ def main():
 			perr("Invalid root directory, '%s'."%sRoot)
 			return 7
 	else:
-		if (len(sRoot) < 3) or (not sRoot[1:3] == "\\:"):
+		if (len(sRoot) < 3) or (not sRoot[1:3] == ":\\"):
 			perr("You must provide an absolute path for the server root directory, "+\
 				"'%s' does not start with a drive letter, (ex: 'C:\\opt\\dasflex')."%sRoot)
 			return 7
@@ -193,6 +200,9 @@ def main():
 		if len(sRoot.strip('\\')) < 3:
 			perr("Invalid root directory, '%s'."%sRoot)
 			return 7
+
+	# A trailing separator would end up doubled in every path written below
+	sRoot = os.path.normpath(sRoot)
 
 	dRep = {'ROOT_DIR': sRoot}
 
@@ -218,12 +228,18 @@ def main():
 	if opts.sCacheDir: dRep['CACHE_DIR'] = opts.sCacheDir
 	else: dRep['CACHE_DIR'] = pjoin(sRoot, 'cache')
 
-	if platform.system() != 'Windows':
-		if opts.sLibPath: dRep['LIB_PATH'] = opts.sLibPath
-		else: dRep['LIB_PATH'] = pjoin(sRoot, 'lib')
+	# There is no -o option on Windows, but dasflex.conf has a LIB_PATH line
+	# everywhere, and a template with a value missing is not written at all
+	sLibPath = getattr(opts, 'sLibPath', None)
+	if sLibPath: dRep['LIB_PATH'] = sLibPath
+	else: dRep['LIB_PATH'] = pjoin(sRoot, 'lib')
 
 	# Some things are never null
-	dRep['BIN_PATH'] = opts.sBinPath.replace('$ROOT', sRoot)
+	# The same directory twice (python in $ROOT/bin) is written once
+	lBin = []
+	for sDir in opts.sBinPath.replace('$ROOT', sRoot).split(os.pathsep):
+		if sDir and (sDir not in lBin): lBin.append(sDir)
+	dRep['BIN_PATH'] = os.pathsep.join(lBin)
 
 	# Assume dasflex bin is always first
 	n = dRep['BIN_PATH'].find(os.pathsep)
@@ -289,7 +305,7 @@ def main():
 		sSrc = pjoin(dRep['ETC_DIR'], "%s.example"%sFile)
 		sDest = pjoin(dRep['ETC_DIR'], sFile)
 		if not os.path.isfile(sDest):
-			pinfo("dasflex.conf missing, copying over example file")
+			pinfo("%s missing, copying over the example file"%sFile)
 			shutil.copy2(sSrc, sDest)
 
 

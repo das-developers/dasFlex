@@ -59,6 +59,18 @@ who run a server, not a full history; `git log` has the rest.
 
 ### Changed
 
+- **The das2C programs come from PyPI.**  dasFlex now requires the package
+  `das3-tools` (3.0.10 or later), so `pip install dasFlex` brings
+  `das2_bin_avgsec`, `das3_cdf` and the rest into the server's `bin`
+  directory.  Building das2C from source is no longer part of setting up a
+  server.  The package is built for Linux on x86_64.
+
+- `dasflex_mkroot` puts the directory of the Python it runs under first
+  in `BIN_PATH`.  That is where pip installs the das2C programs, and with
+  a virtual environment in `$ROOT/venv` the old default, `$ROOT/bin`, did
+  not contain them.  A `dasflex.conf` made earlier is not changed; add the
+  `venv/bin` directory to its `BIN_PATH` by hand if needed.
+
 - **`dasflex_cadd` is now `dasflex_import` and `dasflex_cupdate` is now
   `dasflex_update`.**  
 

@@ -1,8 +1,9 @@
 # Building dasFlex from source
 
-These instructions build das2C, dasFlex and, optionally, das3py from source
-in sibling directories, run the dasFlex test suite, and install the result
-into a self-contained area.  This is the route for developing dasFlex and
+These instructions build dasFlex from source, run its test suite, and
+install the result into a self-contained area.  das3py and the das2C
+stream programs come from PyPI, with the option of testing against local
+builds of either.  This is the route for developing dasFlex and
 for sites that want to run from their own checkouts.  Most servers need none
 of it: the [README](../README.md) installs everything with `pip`.
 
@@ -19,10 +20,12 @@ depends on:
 2. [das3py](https://github.com/das-developers/das3py) >= 3.0.9.  It is
    installed from PyPI automatically along with dasFlex, unless you supply a
    local build.
-3. [das2C](https://github.com/das-developers/das2C) >= 3.0.  This provides
-   the stream reduction programs (`das2_bin_avg`, `das2_psd`, etc.) that
-   dasFlex runs.  They are not part of any Python package, so das2C is
-   always built from source.
+3. The [das2C](https://github.com/das-developers/das2C) stream programs
+   (`das2_bin_avgsec`, `das3_cdf`, etc.) that dasFlex runs, >= 3.0.10.
+   They are in the PyPI package `das3-tools`, which is installed
+   automatically along with dasFlex, unless you supply a local build.
+   There is no need to build das2C.  The package is built for Linux on
+   x86_64; elsewhere `pip` has nothing to install and stops there.
 4. Apache2, any remotely recent version.
 5. [Redis](https://redis.io), for background tasks such as cache building.
    The Python client (redis-py) is installed automatically along with
@@ -30,14 +33,14 @@ depends on:
 
 System packages for RHEL 9 and similar:
 ```bash
-$ sudo dnf install git gcc make curl expat-devel fftw-devel openssl-devel python3-devel
+$ sudo dnf install git make python3
 $ sudo dnf install httpd redis
 $ sudo systemctl enable --now redis
 ```
 For Debian 12 and similar:
 ```bash
-$ sudo apt install git gcc make curl libexpat-dev libfftw3-dev libssl-dev zlib1g-dev
-$ sudo apt install python3-dev python3-venv apache2 redis-server
+$ sudo apt install git make python3 python3-venv
+$ sudo apt install apache2 redis-server
 ```
 
 Pick the Python interpreter that will run the server.  The makefiles and
@@ -48,13 +51,8 @@ $ export PY_BIN=/usr/bin/python3.12   # Adjust to taste
 
 ## Get the Source
 
-Clone the packages into sibling directories.  The dasFlex makefile finds
-das2C, and optionally das3py, by their relative paths, so keep the
-directory names as shown.
-
 ```bash
 $ mkdir -p git && cd git
-$ git clone https://github.com/das-developers/das2C.git
 $ git clone https://github.com/das-developers/dasFlex.git
 
 # Optional, only to test against a development version of das3py
@@ -64,32 +62,7 @@ The rest of these instructions start in this `git` directory.
 
 ## Build and Test
 
-1. **das2C**
-
-   ```bash
-   $ cd das2C
-   $ make
-   $ make test          # Contacts remote services, okay if some network tests fail
-   $ cd ../
-   ```
-   The first `make` downloads and builds the NASA CDF and SPICE libraries.
-   dasFlex needs CDF, since `das3_cdf` produces its CDF output.  SPICE is
-   optional for dasFlex; to skip it, add `SPICE=no` to every das2C `make`
-   command, including the `install` below.
-
-   To build against a private copy of OpenSSL instead of the system's, add
-   `OPENSSL=source` to every das2C `make` command as well.  This needs
-   `perl`.  It mostly matters for building portable wheels; a server can
-   use the system OpenSSL.
-
-   The dasFlex and das3py makefiles look for das2C in
-   `../das2C/build.$(N_ARCH)`.  None of the makefiles needs `N_ARCH` set,
-   and it is simplest to leave it unset.  It is picked up from the
-   environment, so check with `echo $N_ARCH`.  If it is set, use the same
-   value for all three packages, and note that das2C then installs its
-   programs in `$PREFIX/bin/$N_ARCH` rather than `$PREFIX/bin`.
-
-2. **das3py (optional)**
+1. **das3py (optional)**
 
    Skip this step to use the das3py release from PyPI.  To test against a
    development version of das3py, build its wheel as described in the
@@ -101,11 +74,9 @@ The rest of these instructions start in this `git` directory.
    $ ls dist/           # Note the wheel name for the next step
    $ cd ../
    ```
-   das3py bundles its own pinned copy of das2C.  To build it against the
-   sibling das2C checkout instead, add `DAS2C=$PWD/../das2C` to each `make`
-   command.
+   das3py bundles its own pinned copy of das2C.
 
-3. **dasFlex**
+2. **dasFlex**
 
    ```bash
    $ cd dasFlex
@@ -114,16 +85,21 @@ The rest of these instructions start in this `git` directory.
    $ cd ../
    ```
    `make test` creates a test server in `dasFlex/test_srv`.  It makes a
-   Python virtual environment there, installs the dasFlex wheel and das3py,
-   copies the das2C programs into it, and creates a server root.  Then it
+   Python virtual environment there, installs the dasFlex wheel, das3py
+   and das3-tools, and creates a server root.  Then it
    imports example DSDF files, runs example queries through the CGI
    programs, and checks the output streams with das3py's `das_verify` and
    `das_cdfinfo`.  Some tests contact remote servers.
 
-   By default das3py comes from PyPI.  To use the wheel from step 2
+   By default das3py comes from PyPI.  To use the wheel from step 1
    instead, name it:
    ```bash
    $ make test DAS_WHEEL=../das3py/dist/das3py-3.0.8-cp312-cp312-linux_x86_64.whl
+   ```
+   The das2C programs can be swapped the same way, with a das3-tools wheel
+   you have built or been given:
+   ```bash
+   $ make test TOOLS_WHEEL=/some/where/das3_tools-3.0.10-py3-none-manylinux_2_28_x86_64.whl
    ```
    Before touching `test_srv`, `make test` checks that `PY_BIN` is the
    same Python version as an existing `test_srv` and as a named wheel, and
@@ -162,35 +138,26 @@ $ sudo mkdir -p $PREFIX
 $ sudo chown $LOGNAME $PREFIX
 ```
 
-1. Install the das2C programs.  Add any options used to build them, such
-   as `SPICE=no` or `OPENSSL=source`:
-   ```bash
-   $ cd das2C
-   $ make PREFIX=$PREFIX install
-   $ cd ../
-   $ ls $PREFIX/bin
-   ```
-
-2. Create a Python virtual environment for the server, so that its
+1. Create a Python virtual environment for the server, so that its
    packages are separate from your system ecosystem:
    ```bash
    $ $PY_BIN -m venv $PREFIX/venv
    $ $PREFIX/venv/bin/python -m pip install --upgrade pip
    ```
 
-3. If you built das3py in step 2 above, install its wheel first:
+2. If you built das3py above, install its wheel first:
    ```bash
    $ $PREFIX/venv/bin/python -m pip install das3py/dist/das3py-*.whl
    ```
 
-4. Install dasFlex.  This also installs das3py from PyPI (unless already
-   present) and redis-py:
+3. Install dasFlex.  This also installs das3py and das3-tools from PyPI
+   (unless already present) and redis-py:
    ```bash
    $ $PREFIX/venv/bin/python -m pip install dasFlex/dist/dasflex-*.whl
    $ ls $PREFIX/venv/bin
    dasflex_cgilog    dasflex_cgimain   dasflex_das2test  dasflex_import
    dasflex_mkroot    dasflex_queue     dasflex_update    dasflex_workd
-   das_cdfinfo       das_verify
+   das_cdfinfo       das_verify        das2_bin_avgsec   das3_cdf
    # Among a few other items
    ```
 
