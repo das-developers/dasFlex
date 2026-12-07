@@ -123,12 +123,12 @@ def buildCatalog(sConf, sBaseConf):
 	]
 	for sDir in lInputs:
 		if not os.path.isdir(sDir): continue
-		lCmd = [g_dCfg['python'], '-m', 'dasflex.scripts.cadd', '-I', '-c', sConf, '-d', sDir]
+		lCmd = [g_dCfg['python'], '-m', 'dasflex.scripts.cimport', '-I', '-c', sConf, '-d', sDir]
 		sys.stderr.write("Run: %s\n"%' '.join(lCmd[1:]))
 		if subprocess.call(lCmd, env=dEnv, cwd=g_sProjDir) != 0:
 			return False
 
-	lCmd = [g_dCfg['python'], '-m', 'dasflex.scripts.cupdate', sConf]
+	lCmd = [g_dCfg['python'], '-m', 'dasflex.scripts.cupdate', '-c', sConf]
 	sys.stderr.write("Run: %s\n"%' '.join(lCmd[1:]))
 	return subprocess.call(lCmd, env=dEnv, cwd=g_sProjDir) == 0
 

@@ -2,7 +2,7 @@
 """Quick and dirty dasFlex node generator for das{2,3}_from_cdf readers.
 
 THROW-AWAY.  Written to get TRACERS L2 CDFs onto a das server quickly.  It
-will be replaced when dasflex_cadd can take CDF files as input and the
+will be replaced when dasflex_import can take CDF files as input and the
 readers can describe their own options in a form a program can read.  Until
 then it does its best by scraping the human readable -n and -V output of the
 readers.
@@ -35,7 +35,7 @@ from datetime import timedelta
 from os.path import join as pjoin
 from xml.sax.saxutils import escape
 
-from dasflex.scripts.cadd import getConf
+from dasflex.scripts.cimport import getConf
 from dasflex.util import catalog
 
 # ########################################################################## #
@@ -627,17 +627,18 @@ def main():
 
 	dPaths = catalog.sourceFiles(sCatRoot, o.sLocalId)
 	fLog = SimpleLog()
-	catalog._writeJsonFile(fLog, dPaths['flex'],
+	out = catalog.Writer()
+	out.putJson(dPaths['flex'],
 		makeFlex(o, dConf, sTitle, lVars, dVarAtt, tValid, lExamples))
-	catalog._writeJsonFile(fLog, dPaths['intern'], makeInternal(o, sShort))
-	catalog._writeFile(fLog, dPaths['das2'],
+	out.putJson(dPaths['intern'], makeInternal(o, sShort))
+	out.putText(dPaths['das2'],
 		makeD2t(o, sTitle, sSummary, lVars, tValid, lExamples))
 	catalog.makeSrcSet(fLog, dConf, o.sLocalId,
-		[dPaths['flex'], dPaths['intern'], dPaths['das2']], dPaths['set'])
+		[dPaths['flex'], dPaths['intern'], dPaths['das2']], dPaths['set'], out)
 
 	if o.bInstall:
-		if not catalog.updateFromSrc(fLog, dConf, sCatRoot, o.sLocalId): return 7
-		if not catalog.updateLists(fLog, dConf, sCatRoot): return 8
+		catalog.refreshAbove(fLog, dConf, sCatRoot, [o.sLocalId], out)
+		if not catalog.updateLists(fLog, dConf, sCatRoot, out): return 8
 	else:
 		perr("INFO: Not installed, parent catalogs and lists untouched (use -I)")
 	return 0

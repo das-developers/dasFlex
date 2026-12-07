@@ -1,15 +1,15 @@
 """Non-realtime catalog utilities"""
 
-import sys
 import os
 import json
+from io import StringIO
 from os.path import join as pjoin
 from os.path import basename as bname
 from os.path import dirname as dname
 
 from . import formats
 
-# NOTE: If these change, update class MyOptParse in dasflex_sdef
+# NOTE: If these change, update class MyOptParse in dasflex_import
 g_sStdDas1 = 'das1.pro'
 g_sStdDas2 = 'das2.d2t'
 g_sStdDas3 = 'flex.json'
@@ -23,31 +23,124 @@ versions = {'Catalog':'0.5', 'SourceSet':'0.1', 'HttpStreamSrc':'0.7'}
 
 # ########################################################################## #
 
-def _loadJson(sInPath):
-	"""The missing 1-liner from the json module"""
-	with open(sInPath) as fIn:
-		dQuery = json.load(fIn)
-	return dQuery
+# The source definition files that can sit in one data source's directory.
+# A directory that holds any of these is a data source, not a catalog level.
+g_tSrcFiles = (g_sStdDas3, g_sStdRt, g_sStdDas2, g_sStdDas1)
 
-def _loadText(sInPath):
-	with open(sInPath) as fIn:
-		sData = fIn.read()
-	return sData
 
-def _writeFile(fLog, sPath, sOutput):
-	#perr("Writing: %s"%sPath)
-	sDir = dname(sPath)
+class Writer(object):
+	"""Reads and writes catalog files, and keeps a list of what changed.
 
-	if not os.path.isdir(sDir):
-		os.makedirs(sDir)
+	Every catalog tool goes through one of these, for two reasons:
 
-	#fLog.write("Writing: %s"%sPath)
-	with open(sPath, 'w') as f:
-		f.write(sOutput)
+	  - A file is only written when its content would differ, and each
+	    write is noted in .lChanges.  The tools can then report what they
+	    changed and nothing else, and a second run right after the first
+	    reports nothing at all.
 
-def _writeJsonFile(fLog, sPath, dOutput):
-	sOutput = json.dumps(dOutput, indent="  ");
-	_writeFile(fLog, sPath, sOutput)
+	  - With bDryRun nothing on disk is touched.  The new content is held
+	    in memory and handed back to later reads, so that the levels above
+	    are worked out from what the levels below WOULD hold.  A dry run
+	    then lists the same changes the real run makes.
+
+	.lChanges is a list of (what, path, note) in the order made, where
+	what is one of 'new', 'changed', 'removed'.
+	"""
+
+	def __init__(self, bDryRun=False):
+		self.bDryRun = bDryRun
+		self.lChanges = []
+		self._dHeld = {}      # dry run only: path -> text, None if removed
+
+	def isfile(self, sPath):
+		if sPath in self._dHeld:
+			return self._dHeld[sPath] is not None
+		return os.path.isfile(sPath)
+
+	def listdir(self, sDir):
+		"""Names in a directory, as they are or as they would be."""
+		setNames = set(os.listdir(sDir)) if os.path.isdir(sDir) else set()
+		for sPath in self._dHeld:
+			if dname(sPath) != sDir: continue
+			if self._dHeld[sPath] is None: setNames.discard(bname(sPath))
+			else:                          setNames.add(bname(sPath))
+		return sorted(setNames)
+
+	def text(self, sPath):
+		if self._dHeld.get(sPath) is not None:
+			return self._dHeld[sPath]
+		# newline='' on both sides: nodes.csv has \r\n line ends, and they
+		# have to come back as written or the file always looks changed
+		with open(sPath, newline='') as fIn:
+			return fIn.read()
+
+	def json(self, sPath):
+		return json.loads(self.text(sPath))
+
+	def putText(self, sPath, sText, sNote=''):
+		""":returns: True if the file is new or its content changed"""
+		if self.isfile(sPath):
+			if self.text(sPath) == sText:
+				return False
+			sWhat = 'changed'
+		else:
+			sWhat = 'new'
+
+		self.lChanges.append((sWhat, sPath, sNote))
+		if self.bDryRun:
+			self._dHeld[sPath] = sText
+			return True
+
+		sDir = dname(sPath)
+		if not os.path.isdir(sDir):
+			os.makedirs(sDir)
+		with open(sPath, 'w', newline='') as f:
+			f.write(sText)
+		return True
+
+	def putJson(self, sPath, dOutput, sNote=''):
+		return self.putText(sPath, json.dumps(dOutput, indent="  "), sNote)
+
+	def remove(self, sPath, sNote=''):
+		if not self.isfile(sPath):
+			return False
+		self.lChanges.append(('removed', sPath, sNote))
+		if self.bDryRun:
+			self._dHeld[sPath] = None
+		else:
+			os.remove(sPath)
+		return True
+
+def changeLines(out, sRootDir):
+	"""What a Writer changed, as lines for a person to read.
+
+	Paths are given from the catalog's root directory.  The note after a
+	changed Catalog node names the entries that were added (+) or dropped
+	(-), which is usually what one wants to know.
+	"""
+	# A file can be written more than once in a run, a catalog level gets
+	# its title first and its entries later.  One line for each file, with
+	# what became of it overall.
+	dNet = {}       # path -> [what, [notes]], in order of first change
+	for (sWhat, sPath, sNote) in out.lChanges:
+		if sPath not in dNet:
+			dNet[sPath] = [sWhat, []]
+		elif sWhat == 'removed':
+			dNet[sPath][0] = None if dNet[sPath][0] == 'new' else 'removed'
+		elif dNet[sPath][0] in (None, 'removed'):
+			dNet[sPath][0] = 'new' if dNet[sPath][0] is None else 'changed'
+		if sNote: dNet[sPath][1].append(sNote)
+
+	lLines = []
+	for sPath in dNet:
+		(sWhat, lNotes) = dNet[sPath]
+		if sWhat is None: continue      # made and removed again, no change
+		sRel = os.path.relpath(sPath, sRootDir)
+		if sRel.startswith('..'): sRel = sPath
+		sLine = "%-8s %s"%(sWhat, sRel)
+		if lNotes: sLine += "  (%s)"%' '.join(lNotes)
+		lLines.append(sLine)
+	return lLines
 
 # ########################################################################## #
 def topCat(sRoot):
@@ -133,7 +226,7 @@ def _getDas2Fmts(dMime, sSource):
 
 	return [ formats.getMime(dMime, 'das','1','binary')[0]]
 
-def makeSrcSet(fLog, dConf, sSet, lInput, sOutPath):
+def makeSrcSet(fLog, dConf, sSet, lInput, sOutPath, out=None):
 	"""Create or update the source collection file at sPath.  Source collections
 	define a list of sources that basically return the same data but do so
 	via different methods.  They are typed by the convention, the following
@@ -151,9 +244,12 @@ def makeSrcSet(fLog, dConf, sSet, lInput, sOutPath):
 		           write the source set
 		lInput - The Files that make up the source set.
 		sOutPath - The output location for the sourceset file
+		out - The Writer to use, see above.  Left out, the file is written
+		   if it differs from what is there.
 
-	Returns (bool) True if the catalog was updated
+	Returns (bool) False if there was nothing to make a source set from
 	"""
+	if out is None: out = Writer()
 
 	#fLog.write("lInput is %s"%lInput)
 	#fLog.write("Writing source set %s to: %s"%(sSet, sOutPath))
@@ -162,12 +258,12 @@ def makeSrcSet(fLog, dConf, sSet, lInput, sOutPath):
 	dDas3Src = None
 	for sInPath in lInput:
 		if bname(sInPath) == g_sStdDas3:
-			dDas3Src = _loadJson(sInPath)
+			dDas3Src = out.json(sInPath)
 			break
 
 	if not dDas3Src:
-		perr("Can't update source catalog at %s, couldn't find input '%s'"%(
-			sOutPath, g_sStdDas3))
+		fLog.write("WARNING: Can't update source catalog at %s, couldn't "
+		           "find input '%s'"%(sOutPath, g_sStdDas3))
 		return False
 
 	dCat = {
@@ -229,7 +325,7 @@ def makeSrcSet(fLog, dConf, sSet, lInput, sOutPath):
 			}
 
 		elif bname(sInPath) == g_sStdRt:
-			dSource = _loadJson(sInPath)
+			dSource = out.json(sInPath)
 			
 			dSources['flexRT'] = {
 				'type':'WebSocSrc', 'purpose':'primary-stream',
@@ -242,7 +338,7 @@ def makeSrcSet(fLog, dConf, sSet, lInput, sOutPath):
 			}
 
 		if bname(sInPath) == g_sStdDas2:
-			sSource = _loadText(sInPath)
+			sSource = out.text(sInPath)
 			dSources['das2'] = {
 				'type':'Das2DSDF', 'purpose':'primary-stream',
 				'label':'Das2 DSDF',
@@ -260,7 +356,7 @@ def makeSrcSet(fLog, dConf, sSet, lInput, sOutPath):
 				    'with selectable output parameters accesed via a static API.',
 				'format':'application/json',
 				'provides':['text/csv'],
-				'urls':[ "%s/%S"%(sSetUrl,g_sStdHapi2) ]
+				'urls':[ "%s/%s"%(sSetUrl,g_sStdHapi2) ]
 			}
 
 		elif bname(sInPath) == g_sStdDas1:
@@ -269,7 +365,7 @@ def makeSrcSet(fLog, dConf, sSet, lInput, sOutPath):
 				'description':'Legacy local source definition used by Gifferator.pro',
 				'provides':'application/octet-stream',
 				'mime':'text/plain',
-				'urls':[ "%s/%s"%(SetUrl,g_sStdDas1) ]
+				'urls':[ "%s/%s"%(sSetUrl,g_sStdDas1) ]
 			}
 
 		elif bname(sInPath) == g_sStdVo:
@@ -284,16 +380,17 @@ def makeSrcSet(fLog, dConf, sSet, lInput, sOutPath):
 
 		# Ignore anything else
 
-	_writeJsonFile(fLog, sOutPath, dCat)
+	out.putJson(sOutPath, dCat)
 	return True
 
 # ########################################################################## #
-def addCatTitle(fLog, dConf, sRoot, sLocalId, sTitle):
+def addCatTitle(fLog, dConf, sRoot, sLocalId, sTitle, out=None):
 	"""
 	Given a local root, add a description for a generic 'Catalog' object from
 	an old *.dsdf file
 	"""
 
+	if out is None: out = Writer()
 	(sTopCat, sTopCatDir) = topCat(sRoot)
 
 	sPath = pjoin( sTopCatDir, sLocalId.lower().replace('/',os.sep) + ".json" )
@@ -301,8 +398,8 @@ def addCatTitle(fLog, dConf, sRoot, sLocalId, sTitle):
 	if len(sLocalId) > 0: sLabel = bname(sLocalId)
 	else: sLabel = ""
 
-	if os.path.isfile(sPath):
-		dCat = _loadJson(sPath)
+	if out.isfile(sPath):
+		dCat = out.json(sPath)
 	else:
 		dCat = {
 			'version':versions['Catalog'], 'type':'Catalog', 'label':sLabel, 'catalog':{}
@@ -310,122 +407,237 @@ def addCatTitle(fLog, dConf, sRoot, sLocalId, sTitle):
 
 	dCat['title'] = sTitle
 
-	_writeJsonFile(fLog, sPath, dCat)
+	out.putJson(sPath, dCat)
 
 # ########################################################################## #
 
-def updateFromSrc(fLog, dConf, sRootDir, sLocalId):
+# Catalog nodes
+#
+# The catalog on disk is a tree of small JSON files.  A file "wav.json" of
+# type Catalog lists what is in the directory "wav/" beside it.  The entries
+# of that list are copies of a few facts (label, title, type, address) from
+# each node file in the directory, so a node goes out of date when something
+# below it is added, edited by hand, or deleted.  refreshNode() brings ONE
+# node up to date; the two functions after it decide which nodes to visit:
+#
+#   refreshAbove()  only the nodes above some data sources.  Used after an
+#                   import, which should touch nothing it does not have to.
+#
+#   refreshTree()   every node.  Used by dasflex_update after hand edits,
+#                   and the only one that removes things.
 
-	"""Starting with the target file walk backwards up the directory tree
-	updating catalog files
+def _nodeUrl(dConf, sRootDir, sPath):
+	"""The address a file under the catalog's root directory is served at"""
+	(sTopCat, sTopCatDir) = topCat(sRootDir)
+	sRel = os.path.relpath(sPath, sTopCatDir).replace(os.sep, '/')
+	if sRel == '.':
+		return "%s/source"%dConf['SERVER_URL']
+	return "%s/source/%s"%(dConf['SERVER_URL'], sRel)
 
-	args:
-		dConf - The server configuration
 
-		sRootDir - A root catalog directory, typically: $PREFIX/catalog
-		   but can be ./ if desired.
-		   
-		sLocalId - The logical ID of the Data Source Set, this is assumed to
-		   Relate to the actual data source set file in the following manner:
+def refreshNode(fLog, dConf, sRootDir, sCatPath, out, sLabel=None, bPrune=False):
+	"""Bring one Catalog node up to date with the node files in its directory.
 
-		   Dir = Root + "/" + sLocalId.lower() + ".json"
+	Args:
+		sCatPath - The node file, ex: $DATASRC_ROOT/root/juno/wav.json.  Made
+		   if it is not there.  The fields of an existing node are kept, a
+		   title typed in by hand for one, only its list of entries changes.
 
-	returns (list,None): The list of all catalogs checked and possibly updated
-		None otherwise
+		sLabel - The label for a node that has to be made.  Directory names
+		   are lower case, the local ID 'Juno/WAV' knows better.
+
+		bPrune - Also drop entries whose node file is gone.  Only entries
+		   that point into this server are dropped.  One that was put in by
+		   hand to point at another server has no file here to begin with.
+
+	Returns (bool): True if the node is new or was changed
 	"""
+	(sTopCat, sTopCatDir) = topCat(sRootDir)
+	sDir = sCatPath[:-len('.json')]
 
-	# Given:  Root = "."  sLocalId = ./juno/wav/survey.json
-	# 
-	# Output or update:
-	#   ./juno/wav.json
-	#   ./juno.json
-	#
-	# Given:  Root = /var/www/das2srv/catalog/
-	#         Set  = /var/www/das2srv/catalog/root/juno/wav/survey.json
-	# 
-	# Produce:                                             wav.json
-	#                                                 juno.json
-	#                                        root.json
+	if out.isfile(sCatPath):
+		dObject = out.json(sCatPath)
+		if not isinstance(dObject.get('catalog'), dict):
+			dObject['catalog'] = {}
+	else:
+		dObject = {
+			'version':versions['Catalog'], 'type':'Catalog',
+			'label': sLabel if sLabel else bname(sDir), 'catalog':{}
+		}
+		if sCatPath == sTopCat:
+			dObject.update({'label':'Sources', 'name':'sources',
+				'title':'Local Root Catalog', 'separator':':/'})
+	dCat = dObject['catalog']
+
+	lNotes = []
+	setHere = set()
+	for sItem in out.listdir(sDir):
+		if not sItem.endswith('.json'): continue
+		sItemPath = pjoin(sDir, sItem)
+		sKey = sItem.lower()[:-len('.json')]
+		setHere.add(sKey)
+
+		try:
+			dItem = out.json(sItemPath)
+		except ValueError as e:
+			# Most likely a slip in a hand edit.  Say so and leave the entry
+			# as it was, the file is there, it just can not be read.
+			fLog.write("WARNING: %s is not valid JSON, its catalog entry was "
+			           "left alone (%s)"%(sItemPath, str(e)))
+			continue
+		if not isinstance(dItem, dict) or ('type' not in dItem):
+			continue     # some other file, not a catalog node
+
+		dEntry = {'urls':[ _nodeUrl(dConf, sRootDir, sItemPath) ]}
+		for s in 'label','title','type':
+			if s in dItem:
+				dEntry[s] = dItem[s]
+
+		if sKey not in dCat: lNotes.append('+%s'%sKey)
+		dCat[sKey] = dEntry
+
+	if bPrune:
+		sMine = _nodeUrl(dConf, sRootDir, sDir) + '/'
+		for sKey in sorted(dCat):
+			if sKey in setHere: continue
+			lUrls = dCat[sKey].get('urls', []) if isinstance(dCat[sKey], dict) else []
+			if (len(lUrls) == 0) or any(str(s).startswith(sMine) for s in lUrls):
+				del dCat[sKey]
+				lNotes.append('-%s'%sKey)
+
+	return out.putJson(sCatPath, dObject, ' '.join(lNotes))
 
 
-	#print("Root=%s, local_id=%s"%(sRootDir, sLocalId))
-	#sys.exit(117)
+def refreshAbove(fLog, dConf, sRootDir, lLocalIds, out=None):
+	"""Bring the Catalog nodes above the given items up to date, and no
+	others.  Nothing is removed.
 
-	(sTopSrc, sTopSrcDir) = topCat(sRootDir)
+	Args:
+		sRootDir - A root catalog directory, typically $DATASRC_ROOT
 
-	dPaths = sourceFiles(sRootDir, sLocalId)
-	#print(dPaths)
+		lLocalIds - Local IDs of data sources (or of catalog levels), with
+		   their capital letters, ex: ['Juno/WAV/Survey'].  For that one the
+		   nodes juno/wav.json, juno.json and root.json are visited.
 
-	sSetFile = dPaths['set']
+	Each node is visited once however many of the IDs are below it, lowest
+	levels first so that a change on the way up is seen by the level above.
+	"""
+	if out is None: out = Writer()
+	(sTopCat, sTopCatDir) = topCat(sRootDir)
 
-	# Get individual directories
-	lDirs = [sTopSrcDir] + sLocalId.lower().split('/')
-	
-	# Not add all previous directories to the current one
-	for i in range(len(lDirs) - 1):
-		lDirs[i+1] = pjoin(lDirs[i], lDirs[i+1])
+	dNodes = {sTopCat: None}        # node file -> label for a new node
+	for sLocalId in lLocalIds:
+		lParts = [s for s in sLocalId.strip('/').split('/') if len(s) > 0]
+		for i in range(1, len(lParts)):
+			sNode = pjoin(sTopCatDir, *[s.lower() for s in lParts[:i]]) + '.json'
+			dNodes[sNode] = lParts[i-1]
 
-	lDirs.reverse() # Start with leaf directory and propogate towards root
+	for sNode in sorted(dNodes, key=lambda s: (-s.count(os.sep), s)):
+		refreshNode(fLog, dConf, sRootDir, sNode, out, dNodes[sNode])
 
-	lLbls = sLocalId.split('/')
-	lLbls.reverse()
-	lLbls += ['Sources']
 
-	sSrvUrl = "%s/source"%dConf['SERVER_URL']
-	lUrls = [s.replace(sTopSrcDir, sSrvUrl).replace(os.sep, '/') for s in lDirs]
+def _refreshDir(fLog, dConf, sRootDir, sDir, out):
+	"""Bring every node in one catalog directory up to date, lower levels
+	first.  Returns True if the directory holds any catalog node afterwards.
+	"""
+	(sTopCat, sTopCatDir) = topCat(sRootDir)
 
-	#lUrls[-1] = "%s/%s"%(dConf['SERVER_URL'], bname(sTopSrc))
-	
-	lTitles = [None]*(len(lLbls)-1) + ['Local Root Catalog']
-	lSep    = [None]*(len(lLbls)-1) + [':/']
-	
-	#print("lLbls:", lLbls)
-	#print("lDirs:", lDirs)
-	#print("lUrls:", lUrls)
-	#print("lTitles:", lTitles)
-	#sys.exit(117)
+	# Something called "x" here may be a directory x/, a node x.json or both
+	setNames = set()
+	for sItem in out.listdir(sDir):
+		if os.path.isdir(pjoin(sDir, sItem)):  setNames.add(sItem)
+		elif sItem.endswith('.json'):          setNames.add(sItem[:-len('.json')])
 
-	lUpdates = []
-	for i in range(1, len(lDirs)):  # Do not alter item 0, just know about it
+	bAny = False
+	for sName in sorted(setNames):
+		sSub = pjoin(sDir, sName)
+		sNode = sSub + '.json'
 
-		sCatPath = lDirs[i]+'.json'
+		# A directory of source definitions.  Its SourceSet node is made
+		# over from what is in the directory.
+		lSrcFiles = []
+		if os.path.isdir(sSub):
+			lSrcFiles = [pjoin(sSub, s) for s in g_tSrcFiles
+			             if out.isfile(pjoin(sSub, s))]
+		if lSrcFiles:
+			sSet = os.path.relpath(sSub, sTopCatDir).replace(os.sep, '/')
+			makeSrcSet(fLog, dConf, sSet, lSrcFiles, sNode, out)
+			bAny = bAny or out.isfile(sNode)
+			continue
 
-		if os.path.isfile(sCatPath):
-			dObject = _loadJson(sCatPath)
-			dCat = dObject['catalog']
-		else:
-			dCat = {}
-			dObject = {
-				'version':'0.5', 'type':'Catalog', 'label':lLbls[i], 'catalog':dCat
-			}
-			if lTitles[i]: dObject['title'] = lTitles[i]
-			if lSep[i]:    dObject['separator'] = lSep[i]
+		sType = None
+		if out.isfile(sNode):
+			try:
+				dNode = out.json(sNode)
+				sType = dNode.get('type') if isinstance(dNode, dict) else '?'
+			except ValueError as e:
+				fLog.write("WARNING: %s is not valid JSON, skipped (%s)"%(
+					sNode, str(e)))
+				bAny = True
+				continue
 
-		# List all the objects in this directory and add them to the catalog
-		# you will need to make URLs for them
-		lItems = os.listdir(lDirs[i])
-		lItems.sort()
-		for sItem in lItems:
-			if not sItem.endswith('.json'): continue
+		# A SourceSet node with no source definitions left under it.  It
+		# was made from them and has nothing to say without them.
+		if sType == 'SourceSet':
+			out.remove(sNode, 'its source definitions are gone')
+			continue
 
-			#print("Reading: %s/%s"%(lDirs[i], sItem))
-			dItem = _loadJson(pjoin(lDirs[i], sItem))
+		if sType not in (None, 'Catalog'):
+			if sType != '?': bAny = True
+			continue             # not one of ours to keep up
 
-			dEntry = {'urls':[ "%s/%s"%(lUrls[i], sItem) ]}
-			for s in 'label','title','type':
-				if s in dItem:
-					dEntry[s] = dItem[s]
-			
-			dCat[sItem.lower().replace('.json','')] = dEntry
+		bBelow = False
+		if os.path.isdir(sSub):
+			bBelow = _refreshDir(fLog, dConf, sRootDir, sSub, out)
 
-		_writeJsonFile(fLog, sCatPath, dObject)
-		lUpdates.append(sCatPath)
+		# A plain directory with no catalog nodes anywhere under it is not
+		# a catalog level, someone just keeps files there
+		if (sType is None) and not bBelow:
+			continue
 
-	return lUpdates
+		refreshNode(fLog, dConf, sRootDir, sNode, out, None, True)
+		bAny = True
+
+	return bAny
+
+
+def refreshTree(fLog, dConf, sRootDir, out=None):
+	"""Bring every node of a catalog up to date with the files on disk.
+
+	  - SourceSet nodes are made over from the source definitions in their
+	    directories, and made new where a directory has none yet.
+	  - A SourceSet node whose source definitions are gone is removed.
+	  - Catalog nodes get entries for what is in their directories and lose
+	    the entries for what no longer is.  A Catalog node file itself is
+	    not removed even when it ends up empty: a mission can be given a
+	    title before it has any sources.
+	"""
+	if out is None: out = Writer()
+	(sTopCat, sTopCatDir) = topCat(sRootDir)
+	_refreshDir(fLog, dConf, sRootDir, sTopCatDir, out)
+	refreshNode(fLog, dConf, sRootDir, sTopCat, out, None, True)
+
 
 # ########################################################################## #
 
-def _gatherDas2List(dCatalog, sCatPath, sId):
+def _subNode(fLog, out, sPath):
+	"""The node file behind a catalog entry, or None if there is no usable
+	one.  An entry put in by hand to point at another server has no file
+	here, and a file with a slip from a hand edit can not be read.  Neither
+	may stop the listings from being made for everything else.
+	"""
+	if not out.isfile(sPath):
+		return None
+	try:
+		dNode = out.json(sPath)
+	except ValueError as e:
+		fLog.write("WARNING: %s is not valid JSON, left out of the "
+		           "listings (%s)"%(sPath, str(e)))
+		return None
+	return dNode if isinstance(dNode, dict) else None
+
+
+def _gatherDas2List(fLog, out, dCatalog, sCatPath, sId):
 	"""Starting with a given catalog point, at a given path and it's localID
 	create the das2 server=list response entries.
 
@@ -449,10 +661,11 @@ def _gatherDas2List(dCatalog, sCatPath, sId):
 	# First pass: add all my sub-catalogs and ask them to define themselves
 	for sSub in lKeys:
 		dSubEntry = dCatalog['catalog'][sSub]
-		if dSubEntry['type'] != 'Catalog': continue
+		if dSubEntry.get('type') != 'Catalog': continue
 
 		sSubPath = pjoin(sCatPath.replace('.json',''), sSub + '.json')
-		dSubCat = _loadJson(sSubPath)
+		dSubCat = _subNode(fLog, out, sSubPath)
+		if dSubCat is None: continue
 
 		# We can use the nice lable IF it's the same as the key when lowered
 		if dSubCat['label'].lower() == sSub.lower():  sSubId = dSubCat['label']
@@ -463,7 +676,7 @@ def _gatherDas2List(dCatalog, sCatPath, sId):
 
 		if len(sId) > 0: sSubId = "%s/%s"%(sId, sSubId)
 
-		lSubEntries = _gatherDas2List(dSubCat, sSubPath, sSubId)
+		lSubEntries = _gatherDas2List(fLog, out, dSubCat, sSubPath, sSubId)
 
 		if len(lSubEntries) > 0:
 			lEntries += lSubEntries
@@ -471,11 +684,12 @@ def _gatherDas2List(dCatalog, sCatPath, sId):
 	# Second pass: if I have any sources sets, pull up any das2 sources listed
 	for sSub in lKeys:
 		dSubEntry = dCatalog['catalog'][sSub]
-		if dSubEntry['type'] != 'SourceSet': continue
+		if dSubEntry.get('type') != 'SourceSet': continue
 
 		# Replace sub entry with the full version
 		sSubPath = pjoin(sCatPath.replace('.json',''), sSub + '.json')
-		dSubCat = _loadJson(sSubPath)
+		dSubCat = _subNode(fLog, out, sSubPath)
+		if dSubCat is None: continue
 
 		# Now go looking for Das2 sources
 		for sSrc in dSubCat['catalog']:
@@ -502,7 +716,7 @@ def _gatherDas2List(dCatalog, sCatPath, sId):
 	return lEntries
 
 # ########################################################################## #
-def _gatherFullList(dCatalog, sCatPath, sId, sUrl):
+def _gatherFullList(fLog, out, dCatalog, sCatPath, sId, sUrl):
 	"""Starting with a given catalog point, at a given path and it's localID
 	create the flattened CSV of all sources and catalogs.
 	
@@ -527,16 +741,17 @@ def _gatherFullList(dCatalog, sCatPath, sId, sUrl):
 	if dCatalog['type'] == 'Catalog':
 		for sSub in lKeys:
 			dSubEntry = dCatalog['catalog'][sSub]
-			if dSubEntry['type'] not in ('Catalog','SourceSet'): continue
+			if dSubEntry.get('type') not in ('Catalog','SourceSet'): continue
 	
 			sSubPath = pjoin(sCatPath.replace('.json',''), sSub + '.json')
 			sSubUrl =  dSubEntry['urls'][0]
-			dSubCat = _loadJson(sSubPath)
+			dSubCat = _subNode(fLog, out, sSubPath)
+			if dSubCat is None: continue
 	
 			sSubId = dSubCat['label']
 			if len(sId) > 0: sSubId = "%s/%s"%(sId, sSubId)
 	
-			lSubEntries = _gatherFullList(dSubCat, sSubPath, sSubId, sSubUrl)
+			lSubEntries = _gatherFullList(fLog, out, dSubCat, sSubPath, sSubId, sSubUrl)
 	
 			if len(lSubEntries) > 0:
 				lEntries += lSubEntries
@@ -566,7 +781,7 @@ def _gatherFullList(dCatalog, sCatPath, sId, sUrl):
 	return lEntries
 
 # ########################################################################### #
-def _expandToSource(dCat, sPath):
+def _expandToSource(fLog, out, dCat, sPath):
 	"""Get a nested catalog by filling in all sub-items down to the source 
 	level for a single catalog
 	"""
@@ -576,19 +791,20 @@ def _expandToSource(dCat, sPath):
 	for sSub in dCat['catalog']:
 
 		# If the sub is a catalog type, expand it 
-		if dCat['catalog'][sSub]['type'] not in ('Catalog','SourceSet'):
+		if dCat['catalog'][sSub].get('type') not in ('Catalog','SourceSet'):
 			continue
 
 		sSubPath = pjoin(sPath.replace('.json',''), "%s.json"%sSub)
-		dSub = _loadJson(sSubPath)
+		dSub = _subNode(fLog, out, sSubPath)
+		if dSub is None: continue      # the short entry stays as it is
 		dCat['catalog'][sSub] = dSub
 
-		_expandToSource(dSub, sSubPath)
+		_expandToSource(fLog, out, dSub, sSubPath)
 
 
 # ########################################################################### #
 
-def updateLists(fLog, dConf, sRoot=None):
+def updateLists(fLog, dConf, sRoot=None, out=None):
 	"""
 	Walk the sources updating the three collapsed lists.  Will update at least
 	the catalogs:
@@ -613,26 +829,24 @@ def updateLists(fLog, dConf, sRoot=None):
 	"""
 
 	lWrote = []
+	if out is None: out = Writer()
 
 	if sRoot == None:
 		sRoot = dConf['DATASRC_ROOT']
 
 	(sTopPath, _ignore) = topCat(sRoot)
 
-	dTopCat = _loadJson(sTopPath)
+	dTopCat = out.json(sTopPath)
 
 	# Das2 list
-	lDas2Items = _gatherDas2List(dTopCat, sTopPath, "") 
+	lDas2Items = _gatherDas2List(fLog, out, dTopCat, sTopPath, "") 
 
 	lWrote.append( pjoin(sRoot, 'das2list.txt') )
-	fOut = open(lWrote[-1], 'w')
-	fOut.write("\n".join(lDas2Items))
-	fOut.write("\n")
-	fOut.close()
+	out.putText(lWrote[-1], "\n".join(lDas2Items) + "\n")
 
 	# Flat all-sources list
 	sTopUrl = "%s/%s"%(dConf['SERVER_URL'], bname(sTopPath))
-	llCsvItems  = _gatherFullList(dTopCat, sTopPath, "", sTopUrl)
+	llCsvItems  = _gatherFullList(fLog, out, dTopCat, sTopPath, "", sTopUrl)
 
 	# Get number of "provides" columns
 	nMax = 0
@@ -642,7 +856,7 @@ def updateLists(fLog, dConf, sRoot=None):
 	nProvides = nMax - 5
 
 	lWrote.append( pjoin(sRoot, 'nodes.csv'))
-	fOut = open(lWrote[-1], 'w')
+	fOut = StringIO()
 	fOut.write('"LocalID","Type","Title","URL","Item-MIME"')
 	for i in range(nProvides):
 		fOut.write(',"Provides-MIME"')
@@ -658,15 +872,212 @@ def updateLists(fLog, dConf, sRoot=None):
 
 		fOut.write(sRow)
 		fOut.write('\r\n')
-	fOut.close()
+	out.putText(lWrote[-1], fOut.getvalue())
 
 	# Nested catalogs
-	_expandToSource(dTopCat, sTopPath)
+	_expandToSource(fLog, out, dTopCat, sTopPath)
 	dTopCat['title'] = 'Combined %s Server Catalog'%dConf['SERVER_NAME']
 
 	lWrote.append( pjoin(sRoot, 'catalog.json'))
-	_writeJsonFile(fLog, lWrote[-1], dTopCat)
+	out.putJson(lWrote[-1], dTopCat)
 
 	return lWrote
 	
 
+# ########################################################################### #
+# Unit tests:
+#
+#	PYTHONPATH=src test_srv/bin/python -m unittest dasflex.util.catalog
+#
+# A small catalog is made in a temporary directory and the files on disk are
+# looked at after each step.
+
+import shutil
+import tempfile
+import unittest
+
+
+class _TestLog(object):
+	def __init__(self):     self.lLines = []
+	def write(self, sMsg):  self.lLines.append(str(sMsg))
+	def text(self):         return '\n'.join(self.lLines)
+
+
+class TestCatalog(unittest.TestCase):
+
+	def setUp(self):
+		self.fLog = _TestLog()
+		self.sTmp = tempfile.mkdtemp(prefix='catalog_test_')
+		self.sCat = pjoin(self.sTmp, 'catalog')
+		sMime = pjoin(self.sTmp, 'mime.json')
+		with open(sMime, 'w') as f: f.write('{}')
+		self.dConf = {
+			'SERVER_URL':'https://example.org/das', 'SERVER_NAME':'Test',
+			'MIME_FILE':sMime,
+		}
+
+	def tearDown(self):
+		shutil.rmtree(self.sTmp, ignore_errors=True)
+
+	def _addSource(self, sLocalId, out=None):
+		"""What an importer does for one source: the definition, then its
+		SourceSet node"""
+		dPaths = sourceFiles(self.sCat, sLocalId)
+		os.makedirs(dname(dPaths['flex']))
+		with open(dPaths['flex'], 'w') as f:
+			json.dump({
+				'type':'HttpStreamSrc', 'label':bname(sLocalId),
+				'title':'About %s'%sLocalId, 'contacts':[],
+				'interface':{
+					'coords':{'time':{'label':'Time'}},
+					'formats':{'das':{'mimeTypes':['application/vnd.das.stream']}},
+				}
+			}, f)
+		self.assertTrue(makeSrcSet(self.fLog, self.dConf, sLocalId,
+			[dPaths['flex']], dPaths['set'], out))
+
+	def _import(self, lIds):
+		out = Writer()
+		for sId in lIds:
+			self._addSource(sId, out)
+		refreshAbove(self.fLog, self.dConf, self.sCat, lIds, out)
+		updateLists(self.fLog, self.dConf, self.sCat, out)
+		return out
+
+	def _node(self, sRel):
+		with open(pjoin(self.sCat, sRel)) as f:
+			return json.load(f)
+
+	def _what(self, out):
+		"""{relative path: what} of a Writer's changes"""
+		return dict((os.path.relpath(t[1], self.sCat), t[0]) for t in out.lChanges)
+
+	def test_levels_above_a_source_are_made(self):
+		self._import(['Juno/WAV/Survey'])
+		self.assertEqual(list(self._node('root.json')['catalog']), ['juno'])
+		# labels keep the capitals of the ID, directories are lower case
+		self.assertEqual(self._node('root/juno.json')['label'], 'Juno')
+		dWav = self._node('root/juno/wav.json')
+		self.assertEqual(dWav['label'], 'WAV')
+		self.assertEqual(dWav['catalog']['survey'], {
+			'urls':['https://example.org/das/source/juno/wav/survey.json'],
+			'label':'Survey', 'title':'About Juno/WAV/Survey', 'type':'SourceSet'})
+		self.assertEqual(self._node('root.json')['catalog']['juno']['urls'],
+			['https://example.org/das/source/juno.json'])
+		self.assertIn('Juno/WAV/Survey', Writer().text(pjoin(self.sCat, 'nodes.csv')))
+
+	def test_nothing_to_do_reports_nothing(self):
+		self._import(['Juno/WAV/Survey', 'Juno/WAV/Burst', 'Chirp'])
+		# the same import again
+		out = Writer()
+		refreshAbove(self.fLog, self.dConf, self.sCat, ['Juno/WAV/Survey'], out)
+		updateLists(self.fLog, self.dConf, self.sCat, out)
+		self.assertEqual(out.lChanges, [])
+		# going over the whole tree finds nothing the import left undone
+		out = Writer()
+		refreshTree(self.fLog, self.dConf, self.sCat, out)
+		updateLists(self.fLog, self.dConf, self.sCat, out)
+		self.assertEqual(out.lChanges, [])
+
+	def _deleteBurst(self):
+		"""A source directory removed by hand, plus two hand edits that a
+		cleanup has to leave alone"""
+		self._import(['Juno/WAV/Survey', 'Juno/WAV/Burst'])
+		shutil.rmtree(pjoin(self.sCat, 'root', 'juno', 'wav', 'burst'))
+
+		dJuno = self._node('root/juno.json')
+		dJuno['title'] = 'Typed in by hand'
+		dJuno['catalog']['elsewhere'] = {'type':'Catalog',
+			'urls':['https://other.example.com/das/source/juno/elsewhere.json']}
+		with open(pjoin(self.sCat, 'root', 'juno.json'), 'w') as f:
+			json.dump(dJuno, f, indent="  ")
+
+	def test_update_removes_what_is_gone(self):
+		self._deleteBurst()
+		out = Writer()
+		refreshTree(self.fLog, self.dConf, self.sCat, out)
+		updateLists(self.fLog, self.dConf, self.sCat, out)
+
+		dWhat = self._what(out)
+		self.assertEqual(dWhat['root/juno/wav/burst.json'], 'removed')
+		self.assertEqual(dWhat['root/juno/wav.json'], 'changed')
+		self.assertFalse(os.path.exists(pjoin(self.sCat, 'root/juno/wav/burst.json')))
+		self.assertEqual(list(self._node('root/juno/wav.json')['catalog']), ['survey'])
+		self.assertNotIn('Burst', Writer().text(pjoin(self.sCat, 'nodes.csv')))
+		lLines = changeLines(out, self.sCat)
+		self.assertIn('changed  root/juno/wav.json  (-burst)', lLines)
+
+		# the hand edits are still there
+		dJuno = self._node('root/juno.json')
+		self.assertEqual(dJuno['title'], 'Typed in by hand')
+		self.assertIn('elsewhere', dJuno['catalog'])
+		self.assertIn('wav', dJuno['catalog'])
+
+	def test_dry_run_lists_the_same_and_writes_nothing(self):
+		self._deleteBurst()
+		dBefore = {}
+		for (sDir, lDirs, lFiles) in os.walk(self.sCat):
+			for sFile in lFiles:
+				with open(pjoin(sDir, sFile), newline='') as f:
+					dBefore[pjoin(sDir, sFile)] = f.read()
+
+		dry = Writer(True)
+		refreshTree(self.fLog, self.dConf, self.sCat, dry)
+		updateLists(self.fLog, self.dConf, self.sCat, dry)
+
+		dAfter = {}
+		for (sDir, lDirs, lFiles) in os.walk(self.sCat):
+			for sFile in lFiles:
+				with open(pjoin(sDir, sFile), newline='') as f:
+					dAfter[pjoin(sDir, sFile)] = f.read()
+		self.assertEqual(dBefore, dAfter)
+
+		real = Writer()
+		refreshTree(self.fLog, self.dConf, self.sCat, real)
+		updateLists(self.fLog, self.dConf, self.sCat, real)
+		self.assertEqual(changeLines(dry, self.sCat), changeLines(real, self.sCat))
+		self.assertGreater(len(real.lChanges), 3)
+
+	def test_import_does_not_remove(self):
+		self._deleteBurst()
+		out = Writer()
+		refreshAbove(self.fLog, self.dConf, self.sCat, ['Juno/WAV/Survey'], out)
+		self.assertIn('burst', self._node('root/juno/wav.json')['catalog'])
+		self.assertTrue(os.path.exists(pjoin(self.sCat, 'root/juno/wav/burst.json')))
+
+	def test_new_source_dir_gets_a_node(self):
+		# Definitions written by some other tool, with no SourceSet node
+		# and no catalog levels above them
+		self._import(['Juno/WAV/Survey'])
+		sDir = pjoin(self.sCat, 'root', 'tracers', 'efi', 'spectra')
+		shutil.copytree(pjoin(self.sCat, 'root', 'juno', 'wav', 'survey'), sDir)
+		out = Writer()
+		refreshTree(self.fLog, self.dConf, self.sCat, out)
+		dWhat = self._what(out)
+		for sRel in ('root/tracers/efi/spectra.json', 'root/tracers/efi.json',
+		             'root/tracers.json'):
+			self.assertEqual(dWhat[sRel], 'new')
+		self.assertEqual(dWhat['root.json'], 'changed')
+		self.assertIn('tracers', self._node('root.json')['catalog'])
+
+	def test_damaged_node_is_left_alone(self):
+		self._import(['Juno/WAV/Survey', 'Juno/Ephemeris/Orbit'])
+		with open(pjoin(self.sCat, 'root', 'juno', 'ephemeris.json'), 'w') as f:
+			f.write('{ "type":"Catalog", oops')
+		out = Writer()
+		refreshTree(self.fLog, self.dConf, self.sCat, out)
+		self.assertIn('ephemeris.json is not valid JSON', self.fLog.text())
+		self.assertIn('ephemeris', self._node('root/juno.json')['catalog'])
+		self.assertEqual(out.lChanges, [])
+
+	def test_one_line_for_each_file(self):
+		out = Writer(True)
+		out.putText('/c/a.json', '1', '+x')
+		out.putText('/c/a.json', '2', '+y')
+		out.putText('/c/b.json', '1')
+		out.remove('/c/b.json')
+		self.assertEqual(changeLines(out, '/c'), ['new      a.json  (+x +y)'])
+
+
+if __name__ == '__main__':
+	unittest.main()

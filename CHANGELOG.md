@@ -18,6 +18,10 @@ who run a server, not a full history; `git log` has the rest.
   day, month or year; a level with a block size such as "6 hours" is not
   supported by das3_cache_rdr.
 
+- The cache keeps inside source valid range, and stays within "now" unless
+  the source has an upper range of `forever`. A source without a `validRange`
+  is limited only by "not after now".
+
 - `dasflex_workd`, the daemon that builds cache blocks from the work
   queue.  It starts a number of worker processes (`-n`, or `WORK_PROCESSES`
   in dasflex.conf), waits and retries when redis can not be reached, and on
@@ -35,9 +39,48 @@ who run a server, not a full history; `git log` has the rest.
 
 - `dasflex_queue workers` shows the daemon's worker processes, and
   `dasflex_queue flush SOURCE` removes a source's waiting requests.
-  `dasflex_cadd -I` does that flush itself when a source is imported again.
+  `dasflex_import -I` does that flush itself when a source is imported
+  again.
+
+- `dasflex_queue push --rebuild` builds the blocks of a range again even
+  if they exist.  For the end of a processing script that has just written
+  new data: the newest blocks are not rebuilt by themselves as data arrive.
+
+- DSDF key `exampleFormat_NN`, the output format of example NN, for
+  instance `exampleFormat_01 = 'cdf'`.  `Examples/Chirp` has two.
+
+- `dasflex_update -n` (dry run) reports what would change and writes
+  nothing.
 
 ### Changed
+
+- **`dasflex_cadd` is now `dasflex_import` and `dasflex_cupdate` is now
+  `dasflex_update`.**  
+
+- `dasflex_update` takes the configuration file with `-c` or from 
+  `DASFLEX_CONFIG` like the other programs
+
+- `dasflex_import` updates upper level catalogs that change when an 
+  new catalog node is inserted. Running the update program
+  after an import is no longer needed.  
+
+- `dasflex_import` Reads DSDF files as a hierarchy and `_dirinfo_.dsdf`
+  files beside and above it are picked up
+
+- A DSDF that can not be converted no longer stops the import of a whole
+  directory tree.
+
+- `dasflex_update` now removes sub-item listing from catalogs if they
+  are deleted.  It reports only the files it changed.
+
+- `dasflex_import` reports catalog changes the same way.
+
+- `dasflex_queue push` takes its required values in order, without
+  flags: `dasflex_queue push SOURCE BEGIN END RES`.  The `--source`,
+  `--min`, `--max` and `--res` options are gone.
+
+- The trailing `UTC` of a DSDF `validRange` is no longer copied into the
+  catalog, which now holds two plain times, or a time and `now`.
 
 - The work queue's contents changed shape (key names, task records).
   Empty the old queue before upgrading a server that used it; cache files
@@ -56,13 +99,15 @@ who run a server, not a full history; `git log` has the rest.
 - A source whose catalog files had comments in them could not be read by
   the data handler or the cache builder.
 
-- `dasflex_cadd` and `dasflex_cupdate` stopped with a python error, in
+- `dasflex_import` and `dasflex_update` stopped with a python error, in
   place of the real message, when dasflex.conf could not be read.
 
+- The server's listings (catalog.json, das2list.txt, nodes.csv) could not
+  be updated when a Catalog references a missing sub-node file file.
+
 - CDF downloads failed under mod_wsgi with "Cannot make directory
-  '/usr/share/httpd/.das'".  The converter kept its work file under the
-  home directory, and the web server account can not write to its own.
-  This needs das2C 3.0.10 or later as well, see `TMP_PATH` below.
+  '/usr/share/httpd/.das'".  This is fixed by das2C 3.0.10 or 
+  later, not a bug here.
 
 ### Configuration
 

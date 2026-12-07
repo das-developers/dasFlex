@@ -1,4 +1,4 @@
-; This is a DSDF file.  It can be read by source importer dasflex_cadd, to
+; This is a DSDF file.  It can be read by source importer dasflex_import, to
 ; generate a data source definitions for various APIs.
 ;
 ; To create a internal and external source definitions from this file run:

@@ -750,6 +750,65 @@ def blockStarts(fLog, dBlockSet, sBeg, sEnd):
 
 
 # ########################################################################## #
+# Where blocks may exist at all
+#
+# A source's time coordinate can carry a "validRange" in flex.json, the span
+# over which the source has data: a mission's start and end, or a start and
+# the word "now".  The cache keeps inside it, and in any case does not go
+# past the present moment.  Without this rule a query for the year 2900, or
+# for a time before launch, makes the work daemon run the reader once for
+# each block of nothing, and a crawler that walks time ranges fills the
+# disk with empty files.
+#
+# The rule is for the cache alone.  A query outside the range still gets
+# its answer from the reader, which is the one that knows what it has.
+
+def _validEnd(fLog, sEnd, dtNow):
+	"""One end of a validRange as a DasTime, or None if it can not be read.
+
+	Catalog files are also written by tools other than the DSDF importer, so
+	the spellings found in the wild are accepted here: any time DasTime
+	reads (day of year included), the word "now", and a trailing "UTC",
+	which is a das2 units string and says nothing new.
+	"""
+	s = str(sEnd).strip()
+	if s.lower().endswith('utc'):
+		s = s[:-3].strip()
+	if s.lower() == 'now':
+		return dtNow
+	try:
+		return DasTime(s)
+	except (ValueError, TypeError):
+		fLog.write("   WARNING: validRange end '%s' can not be read as a "
+		           "time, ignored"%sEnd)
+		return None
+
+
+def validWindow(fLog, dIface, sCoord, dtNow=None):
+	"""The span of a time coordinate inside which cache blocks may exist.
+
+	:param dIface: the parsed flex.json dictionary.
+	:param dtNow: the present moment, given by tests only.
+	:returns: (dtLo, dtHi).  dtLo is None when there is no lower limit.
+	   dtHi is always a time and not later than now, whatever the catalog
+	   says: data from the future does not exist yet.  (Predicted ephemeris
+	   is the one exception, it comes from a model and is not cached.)
+	"""
+	if dtNow is None:
+		dtNow = DasTime.now()
+	(dtLo, dtHi) = (None, dtNow)
+
+	dCoord = dIface.get('interface',{}).get('coords',{}).get(sCoord,{})
+	lRng = dCoord.get('validRange')
+	if isinstance(lRng, (list, tuple)) and len(lRng) > 1:
+		dtLo = _validEnd(fLog, lRng[0], dtNow)
+		dtEnd = _validEnd(fLog, lRng[1], dtNow)
+		if (dtEnd is not None) and (dtEnd < dtNow):
+			dtHi = dtEnd
+	return (dtLo, dtHi)
+
+
+# ########################################################################## #
 # Block file names (name-making, see "THE TREE IS FROZEN" at the top)
 #
 # Directories go down to ONE STEP ABOVE the block size, and the file name
@@ -849,6 +908,7 @@ class CacheSolution(object):
 		self.sConv     = 'flex'    # the convention the request came under
 		self.dBuild    = {}        # parameters a build request must carry
 		self.lStarts   = []        # block start DasTimes for the request
+		self.nOutside  = 0         # blocks left out, see validWindow()
 
 	def blockPath(self, dtBeg):
 		"""Absolute path of the block starting at dtBeg."""
@@ -1020,7 +1080,8 @@ def convDefaults(dSrc, sConv):
 # ########################################################################## #
 # The solver
 
-def solve(fLog, dConf, sLocalId, dSrc, dIface, dParams, sConv='flex'):
+def solve(fLog, dConf, sLocalId, dSrc, dIface, dParams, sConv='flex',
+          dtNow=None):
 	"""Solve one request against a source's cache configuration.
 
 	:param dConf: the dasflex.conf dictionary (CACHE_ROOT is read).
@@ -1030,8 +1091,12 @@ def solve(fLog, dConf, sLocalId, dSrc, dIface, dParams, sConv='flex'):
 	:param dParams: translated parameters, as internalParams() returns.
 	:param sConv: the convention the request arrived under, for default
 	   removal.
+	:param dtNow: the present moment as a DasTime, given by tests only.
 	:returns: a CacheSolution.  Check .cacheable; when False the request
-	   is served live and .reason says why in one line.  Configuration
+	   is served live and .reason says why in one line.  A cacheable
+	   solution can still have an empty .lStarts: the request then lies
+	   wholly outside the span where blocks may exist, there is nothing
+	   to read from the cache and nothing to build.  Configuration
 	   errors raise ServerError instead: a broken config must be loud,
 	   an uncacheable request is routine.
 	"""
@@ -1142,6 +1207,19 @@ def solve(fLog, dConf, sLocalId, dSrc, dIface, dParams, sConv='flex'):
 	except ValueError as e:
 		raise E.QueryError(str(e))    # a time that can not be read
 
+	# Keep only the blocks that touch the span where the source can have
+	# data.  The ones dropped here are not needed for a cache hit and are
+	# not built, by a query or by a request pushed by hand: the work daemon
+	# comes through this same function.  A block that holds the present
+	# moment is kept and built like any other.
+	(dtLo, dtHi) = validWindow(fLog, dIface, sol.lCoords[0]['name'], dtNow)
+	lAll = sol.lStarts
+	sol.lStarts = [
+		dt for dt in lAll if (dt < dtHi) and (
+			(dtLo is None) or (nextBlock(dt, sol.sField, sol.nBlock) > dtLo))
+	]
+	sol.nOutside = len(lAll) - len(sol.lStarts)
+
 	# The cache reader (das3_cache_rdr) takes each block file to cover ONE
 	# unit of the smallest time field in its name: one day, one hour.  A
 	# "6 hour" block would be read as if it ended after its first hour, and
@@ -1157,6 +1235,9 @@ def solve(fLog, dConf, sLocalId, dSrc, dIface, dParams, sConv='flex'):
 	sol.reason = ''
 	fLog.write("   CACHE: set dir %s, %d block(s) span the request"%(
 		sol.sSetDir, len(sol.lStarts)))
+	if sol.nOutside > 0:
+		fLog.write("   CACHE: %d more block(s) are outside the valid range "
+		           "of the source, or after now, and are left out"%sol.nOutside)
 	return sol
 
 
@@ -1381,11 +1462,70 @@ class TestSolver(unittest.TestCase):
 	def tearDown(self):
 		shutil.rmtree(self.sTmp, ignore_errors=True)
 
-	def _solve(self, dQuery, sConv='das2', dSrc=None):
+	def _solve(self, dQuery, sConv='das2', dSrc=None, lValid=None, sNow=None):
 		dSrc = dSrc if dSrc is not None else _dTestSrc
 		dParams = internalParams(self.fLog, dSrc, sConv, dQuery)
+		dIface = _dTestIface
+		if lValid is not None:
+			dIface = deepcopy(_dTestIface)
+			dIface['interface']['coords']['time']['validRange'] = lValid
 		return solve(self.fLog, self.dConf, 'Examples/Spectra',
-		             dSrc, _dTestIface, dParams, sConv)
+		             dSrc, dIface, dParams, sConv,
+		             DasTime(sNow) if sNow else None)
+
+	# Four daily blocks, 26 to 29 September, for the valid range tests
+	_dFourDays = {'start_time':'2026-09-26', 'end_time':'2026-09-30',
+	              'resolution':'0.3', 'params':'10khz'}
+
+	def _days(self, sol):
+		return [str(dt)[8:10] for dt in sol.lStarts]
+
+	def test_valid_range_limits_the_blocks(self):
+		# The first block ends before the range begins and the last one
+		# starts where it ends.  The trailing UTC is a das2 units string.
+		sol = self._solve(self._dFourDays, sNow='2026-12-01',
+			lValid=['2026-09-27T06:00', '2026-09-29 UTC'])
+		self.assertTrue(sol.cacheable)
+		self.assertEqual(self._days(sol), ['27', '28'])
+		self.assertEqual(sol.nOutside, 2)
+		lReqs = sol.missRequests()
+		self.assertEqual(len(lReqs), 1)
+		self.assertEqual(lReqs[0]['ranges']['time'],
+			['2026-09-27T00:00:00', '2026-09-29T00:00:00'])
+
+	def test_no_blocks_after_now(self):
+		# No valid range at all: now is the limit, and the block that
+		# holds now is built like the others
+		sol = self._solve(self._dFourDays, sNow='2026-09-28T12:00')
+		self.assertEqual(self._days(sol), ['26', '27', '28'])
+		# a valid range that runs on into the future changes nothing
+		sol = self._solve(self._dFourDays, sNow='2026-09-28T12:00',
+			lValid=['2026-01-01', '2030-01-01'])
+		self.assertEqual(self._days(sol), ['26', '27', '28'])
+
+	def test_valid_range_spellings(self):
+		# day of year (2026-270 is 27 September) and the word now
+		sol = self._solve(self._dFourDays, sNow='2026-09-29T00:00:01',
+			lValid=['2026-270', 'now'])
+		self.assertEqual(self._days(sol), ['27', '28', '29'])
+		# ends that can not be read are passed over with a warning, they
+		# do not cost the source its cache
+		sol = self._solve(self._dFourDays, sNow='2026-12-01',
+			lValid=['whenever', 'forever'])
+		self.assertEqual(self._days(sol), ['26', '27', '28', '29'])
+		self.assertIn("'forever' can not be read", self.fLog.text())
+
+	def test_wholly_outside_needs_nothing(self):
+		sol = self._solve({'start_time':'2900-01-01', 'end_time':'2900-01-03',
+		                   'resolution':'0.3', 'params':'10khz'})
+		self.assertTrue(sol.cacheable)
+		self.assertEqual(sol.lStarts, [])
+		self.assertEqual(sol.nOutside, 2)
+		self.assertEqual(sol.missing(), [])
+		self.assertEqual(sol.missRequests(), [])
+		# before the mission, same thing
+		sol = self._solve(self._dFourDays, lValid=['2027-01-01', 'now'])
+		self.assertEqual(sol.lStarts, [])
 
 	def test_noparam_catchall(self):
 		sol = self._solve({'start_time':'2026-09-27', 'end_time':'2026-09-30',

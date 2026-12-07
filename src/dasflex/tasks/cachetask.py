@@ -33,6 +33,12 @@ How a request is carried out:
     is how a refresh after new data arrives is asked for.  Either way,
     running the same request twice does no harm, and a request cut short
     can simply be run again.
+
+  - Blocks outside the source's valid range, and blocks that start after
+    the present moment, are not built whoever asks.  The cache solver
+    leaves them out for a web query and for a request typed in by hand
+    alike, and here they are counted as skipped.  A mistyped year can not
+    fill the disk with empty files.
 """
 
 import glob
@@ -303,10 +309,11 @@ class Task(object):
 		   at all, CancelOp when stopped part way by shutdown().
 		"""
 		(sol, dParams, rOlder) = self._expand()
-		nTotal = len(sol.lStarts)
+		nTotal = len(sol.lStarts) + sol.nOutside
 		self.report.start(nTotal)
 
-		nDone = nSkip = nFail = 0
+		nDone = nFail = 0
+		nSkip = sol.nOutside
 		for dtBeg in sol.lStarts:
 			if self.bStop:
 				raise E.CancelOp("Stopped before block %s"%str(dtBeg)[:19])
@@ -322,12 +329,20 @@ class Task(object):
 					nFail += 1
 			self.report.progress(nDone, nSkip, nFail, str(dtBeg)[:19])
 
+		# The last note on the task's record says why, or an admin looking
+		# at "0 of 31 completed (31 skipped)" is left to guess
+		if sol.nOutside > 0:
+			self.report.progress(nDone, nSkip, nFail,
+				"%d block(s) outside the valid range of the source, or after "
+				"now, were not built"%sol.nOutside)
+
 		self.fLog.write("   INFO: %d built, %d skipped, %d failed of %d blocks"%(
 			nDone, nSkip, nFail, nTotal))
 		return {
 			'source': sol.sSource, 'res': self.dReq['res'],
 			'blocksTotal': nTotal, 'blocksDone': nDone,
 			'blocksSkipped': nSkip, 'blocksFailed': nFail,
+			'blocksOutside': sol.nOutside,
 			'ok': (nFail == 0),
 			'error': '' if nFail == 0 else '%d of %d blocks failed'%(nFail, nTotal),
 		}
@@ -534,6 +549,46 @@ class TestCacheTask(unittest.TestCase):
 		self.assertTrue(dSum['ok'])
 		self.assertEqual(rec.l, [('start', 2),
 			(1, 0, 0, '2026-09-27T00:00:00'), (2, 0, 0, '2026-09-28T00:00:00')])
+
+	def test_outside_the_valid_range_is_not_built(self):
+		# Give the source two days of data, then ask for four
+		dIface = json.loads(json.dumps(_dTaskIface))
+		dIface['interface']['coords']['time']['validRange'] = [
+			'2026-09-27', '2026-09-29']
+		sIface = pjoin(self.dConf['DATASRC_ROOT'], 'root', 'test', 'echosrc',
+			'flex.json')
+		with open(sIface, 'w') as f:
+			json.dump(dIface, f)
+
+		class Rec(object):
+			def __init__(self): self.l = []
+			def start(self, n): self.l.append(('start', n))
+			def progress(self, nDone, nSkip, nFail, sNote=''):
+				self.l.append((nDone, nSkip, nFail, sNote))
+		rec = Rec()
+		dSum = runRequest(self.fLog, self.dConf, _mkReq(ranges={'time':
+			['2026-09-26T00:00:00', '2026-09-30T00:00:00']}), rec)
+		self.assertTrue(dSum['ok'])
+		self.assertEqual(dSum['blocksTotal'], 4)
+		self.assertEqual(dSum['blocksDone'], 2)
+		self.assertEqual(dSum['blocksSkipped'], 2)
+		self.assertEqual(dSum['blocksOutside'], 2)
+		self.assertEqual(rec.l[0], ('start', 4))
+		self.assertIn('outside the valid range', rec.l[-1][3])
+		lBlks = glob.glob(pjoin(self.dConf['CACHE_ROOT'], 'data', 'test',
+			'echosrc', 'time', 'das2', 'oopta', '*', '*', '*.d2s'))
+		self.assertEqual(sorted(os.path.basename(s)[:10] for s in lBlks),
+			['2026-09-27', '2026-09-28'])
+
+	def test_the_future_is_not_built(self):
+		# No valid range in the catalog at all.  The request is carried
+		# out, it just has nothing to do, and the reader is not run.
+		dSum = runRequest(self.fLog, self.dConf, _mkReq(ranges={'time':
+			['2900-01-01T00:00:00', '2900-01-04T00:00:00']}))
+		self.assertTrue(dSum['ok'])
+		self.assertEqual(dSum['blocksDone'], 0)
+		self.assertEqual(dSum['blocksSkipped'], 3)
+		self.assertFalse(os.path.isdir(pjoin(self.dConf['CACHE_ROOT'], 'data')))
 
 	def test_commented_source_file(self):
 		# admins annotate these files, the server has to keep reading them

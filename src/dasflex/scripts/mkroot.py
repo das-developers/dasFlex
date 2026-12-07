@@ -160,7 +160,7 @@ def main():
 	psr.add_argument(
 		'-n','--no-examples', default=True, action="store_false", dest="bExamples",
 		help="Do not install example data sources in the catalog.  Note: You can "+\
-		" remove examples simply by deleting them and re-running dasflex_cupdate"
+		" remove examples simply by deleting them and re-running dasflex_update"
 	)
 	psr.add_argument(
 		'ROOT', help="The root directory for this dasFlex web-service end point.",
@@ -311,9 +311,7 @@ DasFlex root directory minimally initialized.  Next:
 	if opts.bExamples:
 		print('''2. Import the example data sources, they are not in the catalog yet:
       %s -I -c %s -d %s
-      %s %s
-'''%(pjoin(sBin, 'dasflex_cadd'), sConfFile, pjoin(sRoot, 'dsdf'),
-		     pjoin(sBin, 'dasflex_cupdate'), sConfFile))
+'''%(pjoin(sBin, 'dasflex_import'), sConfFile, pjoin(sRoot, 'dsdf')))
 
 	print('''%d. Connect Apache.  An example configuration for mod_wsgi was written to
       %s

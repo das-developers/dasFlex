@@ -71,8 +71,15 @@ exampleRange_00 = '2024-01-01 to 2024-01-02 UTC'
 
 `localId` places the source in the tree visitors browse, here under
 MyMission, then Waves.  `exampleRange_00` must be a range that returns
-data; client programs use it as their first query.  The DSDF files in the
-examples directory show the other keys.
+data; client programs use it as their first query.  An example can have
+a label and ask for another output format:
+
+```
+exampleRange_01  = '2024-01-01 to 2024-01-02 | One day as a CDF file'
+exampleFormat_01 = 'cdf'
+```
+
+The DSDF files in the examples directory show the other keys.
 
 ### Which kind of stream the reader writes
 
@@ -111,6 +118,16 @@ missing the reader runs as usual, and the missing blocks are put on the
 work queue (below) to be built, so the next query for that range is quick.
 Blocks are one hour, day, month or year; "6 hours" is not supported yet.
 
+The cache keeps inside the time span the source says it has data for:
+
+```
+validRange = '2011-08-06 to 2025-09-30'    # or:  '2016-183 to now'
+```
+
+Blocks wholly outside that span, and blocks that start after the present
+moment, are ignored. Without a `validRange` the only limit is "not after
+now".
+
 Nothing is built ahead of time unless you ask for it, see `dasflex_queue
 push` below.
 
@@ -120,9 +137,13 @@ A file named `_dirinfo_.dsdf` holding just a `description` (and a
 ## 4. Import it
 
 ```bash
-dasflex_cadd -I waves_spectra.dsdf      # write the catalog files
-dasflex_cupdate $DASFLEX_CONFIG         # rebuild the listings above them
+dasflex_import -I waves_spectra.dsdf
 ```
+
+That writes the catalog files for the source and brings the catalog levels
+above it, and the server's listings, up to date.  If the DSDF sits in
+directories named after its ID (`.../Juno/WAV/Survey.dsdf`), the
+`_dirinfo_.dsdf` files beside and above it are picked up too.
 
 Without `-I` nothing is installed: the files are written to the current
 directory so you can look at them first.  To bring over a whole tree of
@@ -130,9 +151,19 @@ DSDF files from an older das2 server, where the directory names are the
 IDs:
 
 ```bash
-dasflex_cadd -I -d /old/server/datasets
-dasflex_cupdate $DASFLEX_CONFIG
+dasflex_import -I -d /old/server/datasets
 ```
+
+`dasflex_import` only adds and replaces.  After catalog files were edited
+or deleted by hand, or written by a tool of your own, run
+
+```bash
+dasflex_update -n      # -n: only say what would change
+dasflex_update
+```
+
+which goes over the whole catalog, drops what is no longer there, and
+reports only what it changed.
 
 Reload the server's front page.  The source is in the list on the left,
 and its page has a download form.  Run the example query there before
@@ -169,16 +200,28 @@ dasflex_queue workers     # is the daemon alive, and what is it doing
 To ask for a stretch of cache to be built:
 
 ```bash
-dasflex_queue push --source mymission/waves/spectra \
-   --min 2024-01-01 --max 2024-02-01 --res '60 s'
+dasflex_queue push SOURCE BEGIN END RES
+
+dasflex_queue push mymission/waves/spectra 2024-01-01 2024-02-01 '60 s'
 ```
 
-`--res` is one of the resolutions the source's `cacheLevel` lines
-declare, or `intrinsic`.  Blocks that exist are left alone; add
-`--if-older-than 2024-06-01T12:00` (local time) to rebuild those written
-before a reader was fixed.
+`RES` is one of the resolutions the source's `cacheLevel` lines
+declare, or `intrinsic`.  Blocks that exist are left alone.  Add
+`--rebuild` to build them again anyway, or `--if-older-than
+2024-06-01T12:00` (local time) to rebuild only those written before a
+reader was fixed.
 
-Importing a source again with `dasflex_cadd -I` removes the requests still
+The block that holds the present moment is built like any other, from the
+data that exist at that time, and it is not rebuilt by itself as more
+arrive.  A processing script that adds data should end by asking for its
+range again, once for each cache level:
+
+```bash
+dasflex_queue push mymission/waves/spectra 2024-06-01 2024-06-02 '60 s' \
+   --rebuild
+```
+
+Importing a source again with `dasflex_import -I` removes the requests still
 waiting for it, since they were made for the old definition.  `dasflex_queue
 flush SOURCE` does the same by hand.  Cache files are never deleted by the
 server; after a change that makes old blocks wrong, remove the source's

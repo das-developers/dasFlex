@@ -331,6 +331,14 @@ def _fromCache(dConf, fLog, sPathInfo, dSrc, sConv, dParams, sLiveCmd):
 		if not sol.cacheable:
 			return sLiveCmd
 
+		# All of the query lies before the source's data begin, after
+		# they end, or in the future.  There are no blocks to read and
+		# none to build; the reader gives the answer it always gave.
+		if len(sol.lStarts) == 0:
+			fLog.write("   CACHE: not used, the query is outside the valid "
+			           "range of the source")
+			return sLiveCmd
+
 		lMissing = sol.missing()
 		if len(lMissing) == 0:
 			sCmd = U.cache.readPipeline(fLog, dConf, sol, dParams)

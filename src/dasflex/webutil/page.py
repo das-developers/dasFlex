@@ -280,8 +280,7 @@ def sidenav(dConf, fLog, bAddExtra=False):
 	if len(lItems) == 0:
 		pout("""
 <p><b>None defined.</b></p>
-<p>Import source definitions with <tt>dasflex_cadd</tt>, then rebuild the
-catalog with <tt>dasflex_cupdate</tt>.</p>"""
+<p>Import source definitions with <tt>dasflex_import</tt>.</p>"""
 		)
 	else:
 		# One flat list.  The depth of each entry rides in its class name

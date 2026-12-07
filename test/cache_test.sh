@@ -7,10 +7,11 @@
 #   2. dasflex_workd builds the blocks
 #   3. the same query is now answered from the cache, with the same records
 #
-# for a das3 source (Examples/Chirp) and a das2 source (Examples/Spectra),
-# followed by two checks of the queue itself: importing a source again
-# removes its waiting requests, and a daemon that is stopped part way gives
-# its request back and the next run finishes it.
+# for a das3 source (Examples/Chirp) and a das2 source (Examples/Spectra).
+# Then: nothing is built for times after now, blocks are built again when
+# asked, importing a source again removes its waiting requests, and a
+# daemon that is stopped part way gives its request back and the next run
+# finishes it.
 #
 # Needs a redis server, the one named by WORK_QUEUE_CONN in the test
 # server's config.  Without one this prints SKIP and exits 0 on purpose: a
@@ -53,6 +54,9 @@ fi
 for SRC in chirp spectra ; do
 	D="$CACHE/data/examples/$SRC"
 	if [ -d "$D" ]; then rm -r "$D" ; fi
+	# ... and with nothing waiting for them.  A development server that
+	# shares this queue may have left requests behind when no daemon ran.
+	$QUEUE flush examples/$SRC > /dev/null 2>&1
 done
 mkdir -p "$OUT"
 
@@ -125,6 +129,38 @@ query chirp_hit.csv /source/examples/chirp/flex $Q3 format.type=csv
 check "csv: cache hit" "$(cacheLine chirp_hit.csv)" "CACHE: hit"
 check "csv: has the data rows" "$(grep -c '^1;"data"\|^2026-' "$OUT/chirp_hit.csv" | awk '{print ($1 > 2000)}')" 1
 
+echo "--- nothing is built after now ---"
+QF="read.time.min=2900-01-01 read.time.max=2900-01-03 bin.time.max=60"
+query chirp_future.d3b /source/examples/chirp/flex $QF
+check "a query for the year 2900 leaves the cache alone" \
+	"$(cacheLine chirp_future.d3b)" "CACHE: not used"
+check "and queues nothing" "$($QUEUE active)" "nothing queued or running"
+TASK=$($QUEUE push examples/chirp 2900-01-01 2900-01-04 \
+	'60 s' 2>/dev/null | awk '{print $2}')
+workd -n 1 --drain
+check "the same range pushed by hand ends as done" \
+	"$($QUEUE status $TASK | head -1 | awk '{print $3}')" "done"
+check "with every block skipped" \
+	"$($QUEUE status $TASK | grep -c '0 of 3 completed (3 skipped, 0 failed)')" 1
+check "and says why" "$($QUEUE status $TASK | grep -c 'outside the valid range')" 1
+check "no block files for 2900" "$(nBlocks chirp '2900-*')" 0
+
+echo "--- blocks that exist are built again on request ---"
+BLK=$(find "$CACHE/data/examples/chirp" -name '2026-01-01_bin-60s.d3b' 2>/dev/null)
+tBefore=$(stat -c %Y "$BLK")
+sleep 1.1   # block time stamps are compared to the second below
+TASK=$($QUEUE push examples/chirp 2026-01-01 2026-01-03 \
+	'60 s' 2>/dev/null | awk '{print $2}')
+workd -n 1 --drain
+check "without --rebuild both are skipped" \
+	"$($QUEUE status $TASK | grep -c '0 of 2 completed (2 skipped, 0 failed)')" 1
+TASK=$($QUEUE push examples/chirp 2026-01-01 2026-01-03 \
+	'60 s' --rebuild 2>/dev/null | awk '{print $2}')
+workd -n 1 --drain
+check "with --rebuild both are built" \
+	"$($QUEUE status $TASK | grep -c '2 of 2 completed (0 skipped, 0 failed)')" 1
+check "the block file is newer" "$([ $(stat -c %Y "$BLK") -gt $tBefore ] && echo yes)" "yes"
+
 echo "--- das2 source through the das2 query form ---"
 Q2="server=dataset dataset=Examples/Spectra start_time=1979-03-01T12:26:11 end_time=1979-03-01T12:29:24 resolution=1"
 query spectra_live.d2s "" $Q2
@@ -136,17 +172,17 @@ check "records from the cache match the reader" \
 	"$(records2 spectra_hit.d2s | md5sum)" "$(records2 spectra_live.d2s | md5sum)"
 
 echo "--- importing a source again removes its waiting requests ---"
-TASK=$($QUEUE push --source examples/chirp --min 2026-02-01 --max 2026-03-01 \
-	--res '600 s' --low 2>/dev/null | awk '{print $2}')
+TASK=$($QUEUE push examples/chirp 2026-02-01 2026-03-01 \
+	'600 s' --low 2>/dev/null | awk '{print $2}')
 check "pushed by hand" "$($QUEUE status $TASK | head -1 | awk '{print $3}')" "queued"
-"$BIN/dasflex_cadd" -I -c "$CONF" "$ROOT/dsdf/Examples/Chirp.dsdf" > "$OUT/cadd.log" 2>&1
+"$BIN/dasflex_import" -I -c "$CONF" "$ROOT/dsdf/Examples/Chirp.dsdf" > "$OUT/import.log" 2>&1
 check "the import ran" $? 0
 check "its task is marked flushed" "$($QUEUE status $TASK | head -1 | awk '{print $3}')" "flushed"
 check "nothing is left waiting" "$($QUEUE active | grep -c 'examples/chirp')" 0
 
 echo "--- a daemon stopped part way gives its request back ---"
-TASK=$($QUEUE push --source examples/chirp --min 2026-03-01 --max 2026-03-06 \
-	--res intrinsic 2>/dev/null | awk '{print $2}')
+TASK=$($QUEUE push examples/chirp 2026-03-01 2026-03-06 \
+	intrinsic 2>/dev/null | awk '{print $2}')
 "$BIN/dasflex_workd" -c "$CONF" -n 1 2>> "$OUT/workd.log" &
 PID=$!
 # wait until it has built a few of the 120 hourly blocks

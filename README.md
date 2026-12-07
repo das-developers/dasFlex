@@ -115,8 +115,7 @@ Unless `-n` was given, `dasflex_mkroot` placed a few example data source
 definitions (DSDF files) and their reader programs in `$ROOT/dsdf/Examples`.
 They are not part of the server's catalog until they are imported:
 ```bash
-$ROOT/venv/bin/dasflex_cadd -I -c $ROOT/etc/dasflex.conf -d $ROOT/dsdf
-$ROOT/venv/bin/dasflex_cupdate $ROOT/etc/dasflex.conf
+$ROOT/venv/bin/dasflex_import -I -c $ROOT/etc/dasflex.conf -d $ROOT/dsdf
 ```
 Your own data sources are added the same way, see
 [docs/GettingStarted.md](docs/GettingStarted.md).

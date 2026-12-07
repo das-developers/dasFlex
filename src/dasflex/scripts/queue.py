@@ -18,7 +18,9 @@ not come to disagree.
 
 A time given to --if-older-than is LOCAL time on the machine where it is
 typed, as a clock on the wall would show it.  It is converted once and
-sent as UTC.
+sent as UTC.  --rebuild is the same thing with the present moment as the
+time: every block in the range is built again, which is what a processing
+script wants after it has written new data.
 """
 
 import argparse
@@ -60,13 +62,18 @@ def cmdPush(fLog, broker, opts):
 
 	dReq = {
 		'type': 'cache', 'source': opts.source.strip('/'),
-		'ranges': {opts.coord: [opts.min, opts.max]},
+		'ranges': {opts.coord: [opts.begin, opts.end]},
 		'res': opts.res, 'params': dParams,
 		'convention': opts.convention,
 		'requester': 'dasflex_queue',
 		'user': os.environ.get('USER', '?'),
 	}
-	if opts.if_older_than:
+	if opts.rebuild and opts.if_older_than:
+		sys.exit("--rebuild and --if-older-than can not be used together")
+	if opts.rebuild:
+		dReq['ifOlderThan'] = datetime.now(timezone.utc).strftime(
+			'%Y-%m-%dT%H:%M:%SZ')
+	elif opts.if_older_than:
 		dReq['ifOlderThan'] = localToWire(opts.if_older_than)
 
 	(nId, bNew) = T.pushRequest(fLog, {}, broker, dReq, bLow=opts.low)
@@ -100,7 +107,7 @@ def cmdStatus(fLog, broker, opts):
 			d.get('stepsFailed','0')))
 	if 'took' in d:
 		print("  took     %s s"%d['took'])
-	for k in ('queued', 'started', 'finished', 'worker', 'lastError'):
+	for k in ('queued', 'started', 'finished', 'worker', 'note', 'lastError'):
 		if d.get(k):
 			print("  %-8s %s"%(k, d[k]))
 	return 0
@@ -185,19 +192,37 @@ def main(lArgs=None):
 	_addConn(psr, False)
 	sub = psr.add_subparsers(dest='cmd', required=True)
 
-	p = sub.add_parser('push', help="queue a cache build")
+	p = sub.add_parser('push', help="queue a cache build",
+		description="Ask for the cache blocks of one data source to be "
+		"built over a range, at one resolution.  Prints the task number.  "
+		"Think of it as a web query left for the work daemon: it is read "
+		"by the same rules as a query from a client, but the output is "
+		"kept as cache files in place of being sent to anyone.  Whole "
+		"blocks are built, so the range only picks which ones, and RES "
+		"has to be one of the source's cache levels.",
+		epilog="Example: dasflex_queue push examples/chirp 2026-01-01 "
+		"2026-02-01 '60 s'")
 	_addConn(p, True)
-	p.add_argument('--source', required=True, help="catalog local id")
-	p.add_argument('--coord', default='time')
-	p.add_argument('--min', required=True, help="range begin, inclusive")
-	p.add_argument('--max', required=True, help="range end, exclusive")
-	p.add_argument('--res', required=True,
+	p.add_argument('source', metavar='SOURCE',
+		help="catalog local id, examples/chirp for one")
+	p.add_argument('begin', metavar='BEGIN', help="range begin, inclusive")
+	p.add_argument('end', metavar='END', help="range end, exclusive")
+	p.add_argument('res', metavar='RES',
 		help="resolution of the cache level to build, '600 s' for "
 		"example, or intrinsic for full resolution")
-	p.add_argument('--param', action='append', metavar='KEY=VALUE')
-	p.add_argument('--convention', default='flex')
+	p.add_argument('--coord', default='time',
+		help="coordinate BEGIN and END are along (default: time)")
+	p.add_argument('--param', action='append', metavar='KEY=VALUE',
+		help="a query parameter the blocks are built with, may be "
+		"given more than once")
+	p.add_argument('--convention', default='flex',
+		help="query convention of the parameters, flex or das2 "
+		"(default: flex)")
 	p.add_argument('--if-older-than', metavar='LOCALTIME',
 		help="rebuild blocks older than this LOCAL time")
+	p.add_argument('--rebuild', action='store_true',
+		help="build the blocks in the range again even if they exist "
+		"(the same as --if-older-than with the time right now)")
 	p.add_argument('--low', action='store_true',
 		help="use the low priority queue")
 	p.set_defaults(fn=cmdPush)
@@ -223,7 +248,7 @@ def main(lArgs=None):
 		help="remove the waiting requests for one data source",
 		description="Remove requests for one data source that are still "
 		"waiting.  For after a source definition was edited by hand; "
-		"dasflex_cadd does this itself when it imports a source again.  A "
+		"dasflex_import does this itself when it imports a source again.  A "
 		"build that is already running is not stopped.")
 	_addConn(p, True)
 	p.add_argument('source', help="catalog local id, examples/spectra for one")

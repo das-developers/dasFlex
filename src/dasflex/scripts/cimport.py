@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Expand source definitions into final form based on the server configuration"""
+"""dasflex_import - read DSDF files and write the catalog files for them.
+
+A DSDF is the short, hand written description of one data source.  This
+program turns it into the files the server and its clients actually read
+(flex.json, internal.json and so on), then brings the catalog levels above
+the new source up to date.  It touches the sources it was given and the
+levels above them, nothing else.  The companion dasflex_update goes over
+the whole catalog and is the one that cleans up after deletions.
+"""
 
 import sys
 import os.path
@@ -111,14 +119,11 @@ def setModulePath(dConf):
 # Writing files #
 
 def _writeFile(fLog, sPath, sOutput):
-	if bname(sPath) == 'flex.json':
-		perr("Writing: %s"%sPath)
 	sDir = dname(sPath)
 
 	if not os.path.isdir(sDir):
 		os.makedirs(sDir)
 
-	fLog.write("Writing: %s"%sPath)
 	with open(sPath, 'w') as f:
 		f.write(sOutput)
 
@@ -191,7 +196,7 @@ def flushQueue(fLog, dConf, sCatRoot, sLocalId):
 		broker.disconnect()
 
 
-def makeSrcSet(fLog, dConf, sCatRoot, sInRoot, sPath, bSocket, sLocalId = None):
+def makeSrcSet(fLog, dConf, sCatRoot, sInRoot, sPath, bSocket, out, sLocalId = None):
 	"""
 	Write a source set at the local-id offset from the root output directory
 	Args:
@@ -207,6 +212,8 @@ def makeSrcSet(fLog, dConf, sCatRoot, sInRoot, sPath, bSocket, sLocalId = None):
 
 		bSocket - Also write a socket data source for this one, ususally this
 		   is false for das2 readers since they don't have a keep-alive option
+
+		out - The catalog Writer, which keeps the list of what changed
 
 		sLocalId - The local Id of this DSDF, may be null if LocalId is in the
 		   DSDF file itself.  Not when call as part a recursive directory read
@@ -292,7 +299,7 @@ def makeSrcSet(fLog, dConf, sCatRoot, sInRoot, sPath, bSocket, sLocalId = None):
 	
 			# Read the sources you've written and update the collection
 		lOutput.append(dPaths['set'])
-		U.catalog.makeSrcSet(fLog, dConf, sLocalId, lOutput, lOutput[-1])
+		U.catalog.makeSrcSet(fLog, dConf, sLocalId, lOutput, lOutput[-1], out)
 	
 		perr("Source Def: %s"%("\n            ".join(lOutput)))
 
@@ -300,9 +307,14 @@ def makeSrcSet(fLog, dConf, sCatRoot, sInRoot, sPath, bSocket, sLocalId = None):
 
 		#sys.exit(117)
 
+	except ValueError as e:
+		# Something in the DSDF this program can not use.  The message
+		# names the file and the key, a python traceback adds nothing.
+		perr('ERROR: %s'%str(e))
+		return None
 	except Exception as e:
 		import traceback
-		perr('ERROR: %s'%str(e))
+		perr('ERROR: %s: %s'%(sPath, str(e)))
 		perr(traceback.format_exc())
 		return None
 
@@ -310,24 +322,25 @@ def makeSrcSet(fLog, dConf, sCatRoot, sInRoot, sPath, bSocket, sLocalId = None):
 
 # ########################################################################## #
 
-def makeSubSets(fLog, dConf, sCatRoot, sInRoot, sDir, bSocket):
+def makeSubSets(fLog, dConf, sCatRoot, sInRoot, sDir, bSocket, out, lFailed):
 	"""
 	Make all sources sets at this level and maybe proceed down to a lower level
+
+	A DSDF that can not be converted is added to lFailed and the walk goes
+	on.  One file with a key this program can not read should not keep the
+	other four hundred of a mission archive out of the catalog.
 	"""
 	lLocalSrcIds = []
-	fLog.write("Reading: %s"%sDir)
 
-	for sItem in os.listdir(sDir):
+	for sItem in sorted(os.listdir(sDir)):
 		if sItem in ('.','..'): continue
 		if sItem == '_dirinfo_.dsdf': continue
 		
 		sSubPath = pjoin(sDir, sItem)
 		
 		if os.path.isdir(sSubPath):
-			lMore = makeSubSets(fLog, dConf, sCatRoot, sInRoot, sSubPath, bSocket)
-			if lMore == None:
-				return None
-			lLocalSrcIds += lMore
+			lLocalSrcIds += makeSubSets(
+				fLog, dConf, sCatRoot, sInRoot, sSubPath, bSocket, out, lFailed)
 		else:
 			if not sItem.endswith('.dsdf'): continue
 
@@ -338,16 +351,17 @@ def makeSubSets(fLog, dConf, sCatRoot, sInRoot, sDir, bSocket):
 			# Add the root name of the DSDF into the ID
 			sLocalId = sLocalId + "/" + sItem.replace(".dsdf","")
 
-			sLocalId = makeSrcSet(fLog, dConf, sCatRoot, None, sSubPath, bSocket, sLocalId)
+			sLocalId = makeSrcSet(fLog, dConf, sCatRoot, None, sSubPath, bSocket, out, sLocalId)
 			if sLocalId == None:
-				return None
+				lFailed.append(sSubPath)
+				continue
 			lLocalSrcIds.append(sLocalId)
 
 	return lLocalSrcIds
 
 # ########################################################################## #
 
-def writeCatTitles(fLog, dConf, sCatRoot, sInRoot, sDir):
+def writeCatTitles(fLog, dConf, sCatRoot, sInRoot, sDir, out):
 	"""
 	Loop through directory entries adding descriptions to catalogs at
 	each level
@@ -359,7 +373,7 @@ def writeCatTitles(fLog, dConf, sCatRoot, sInRoot, sDir):
 	for sItem in os.listdir(sDir):
 		sSubItem = pjoin(sDir, sItem)
 		if os.path.isdir(sSubItem):
-			writeCatTitles(fLog, dConf, sCatRoot, sInRoot, sSubItem)
+			writeCatTitles(fLog, dConf, sCatRoot, sInRoot, sSubItem, out)
 		else:
 			#fLog.write("%s is not a directory"%sItem)
 			if sItem != '_dirinfo_.dsdf': continue
@@ -372,7 +386,7 @@ def writeCatTitles(fLog, dConf, sCatRoot, sInRoot, sDir):
 			if sLocalId[0] == '/':
 				sLocalId = sLocalId[1:]
 
-			sLocalId = writeACatTitle(fLog, dConf, sCatRoot, sInRoot, sSubItem, sLocalId)
+			sLocalId = writeACatTitle(fLog, dConf, sCatRoot, sInRoot, sSubItem, sLocalId, out)
 			if sLocalId == None:
 				return None
 
@@ -382,7 +396,7 @@ def writeCatTitles(fLog, dConf, sCatRoot, sInRoot, sDir):
 
 # ########################################################################## #
 
-def writeACatTitle(fLog, dConf, sCatRoot, sInRoot, sPath, sLocalId):
+def writeACatTitle(fLog, dConf, sCatRoot, sInRoot, sPath, sLocalId, out):
 
 	#fLog.write("writeACatTitle for : %s at %s"%(sPath, sLocalId))
 
@@ -410,10 +424,46 @@ def writeACatTitle(fLog, dConf, sCatRoot, sInRoot, sPath, sLocalId):
 	#fLog.write("Local ID 3: %s"%sLocalId)
 	sDesc = U.convdsdf.getDescription(fLog, dConf, sPath)
 	if sDesc:
-		U.catalog.addCatTitle(fLog, dConf, sCatRoot, sLocalId, sDesc)
+		U.catalog.addCatTitle(fLog, dConf, sCatRoot, sLocalId, sDesc, out)
 		return sLocalId
 	else:
 		return None
+
+# ########################################################################## #
+
+def dirInfoAbove(fLog, dConf, sCatRoot, sPath, sLocalId, out):
+	"""Pick up the _dirinfo_.dsdf files beside and above one DSDF file.
+
+	A _dirinfo_.dsdf gives the title of a catalog level, "Juno Waves" for
+	Juno/WAV.  When a whole directory tree is imported they are all found
+	on the way down.  When ONE file is imported, into a level the catalog
+	does not have yet, the new level would otherwise show up with no title
+	until someone thought to import the tree again.
+
+	The directories are matched to the local ID from the far end:
+
+	    /home/das/dsdf/Juno/WAV/Survey.dsdf       Juno/WAV/Survey
+	                       ^^^ _dirinfo_.dsdf here titles    Juno/WAV
+	                  ^^^^     and one here titles           Juno
+
+	and the walk stops at the first directory whose name is not the next
+	part of the ID.  A DSDF kept somewhere unrelated to its ID, in a home
+	directory say, then picks up nothing, which is right: a _dirinfo_.dsdf
+	found there describes some other level.
+	"""
+	lId = [s for s in sLocalId.strip('/').split('/') if len(s) > 0][:-1]
+	sDir = dname(os.path.abspath(sPath))
+
+	while len(lId) > 0:
+		if bname(sDir).lower() != lId[-1].lower():
+			break
+		sInfo = pjoin(sDir, '_dirinfo_.dsdf')
+		if os.path.isfile(sInfo):
+			sDesc = U.convdsdf.getDescription(fLog, dConf, sInfo)
+			if sDesc:
+				U.catalog.addCatTitle(fLog, dConf, sCatRoot, '/'.join(lId), sDesc, out)
+		lId.pop()
+		sDir = dname(sDir)
 
 # ########################################################################## #
 
@@ -463,13 +513,13 @@ class MyOptParse(optparse.OptionParser):
 
 		file.write("""
 NAME:
-   dasflex_cadd - Add data sources defined in DSDF files to the server catalog
+   dasflex_import - Add data sources defined in DSDF files to the server catalog
 
 SYNOPSIS:
-   dasflex_cadd [options] [FILE_OR_DIR1 FILE_OR_DIR2 ...]
+   dasflex_import [options] [FILE_OR_DIR1 FILE_OR_DIR2 ...]
 
 DESCRIPTION:
-   dasflex_cadd adds a data source collection to a server catalog.  For each
+   dasflex_import adds a data source collection to a server catalog.  For each
    DSDF input file, multiple output catalog files are generated, typically:
 
       root/$LOCAL_ID.json          - A SourceSet %(src_set_ver)s catalog node
@@ -499,7 +549,15 @@ DESCRIPTION:
 
    If a "_dirinfo_.dsdf" file in encounted in a directory leading to a data
    source dsdf file, then the "description" element in that file will be used
-   in the corresponding catalog node.
+   in the corresponding catalog node.  This holds for a single DSDF file
+   too, as long as the directories above it are named after the parts of
+   its LOCAL_ID.
+
+   Only the given sources and the catalog levels above them are written,
+   and only the catalog files that changed are reported.  Waiting cache
+   build requests for a source that is imported again are removed from the
+   work queue.  To bring a whole catalog up to date after editing or
+   deleting files by hand, use dasflex_update.
 
    The input FILE_OR_DIR values may be omitted with '-d'.  In that case 
    any sub-directory below the IN_ROOT is taken to be part of the LOCAL_ID.
@@ -552,7 +610,7 @@ EXAMPLES:
    1. Processing a das2 DSDF file that has localId keyword defined as 
       'Juno/WAV/Survey' within the file using the command:
    
-         dasflex_cadd survey.dsdf
+         dasflex_import survey.dsdf
 
       will create at least the following files:
 
@@ -566,8 +624,8 @@ EXAMPLES:
    2. Import all DSDFs for a server in one command using relative file paths to
       define the Local ID.  First to a test directory, then to the live catalog.
 
-         dasflex_cadd -o test -d /var/www/das2srv/datasets
-         dasflex_cadd -I -d /var/www/das2srv/datasets
+         dasflex_import -o test -d /var/www/das2srv/datasets
+         dasflex_import -I -d /var/www/das2srv/datasets
 
 SEE ALSO:
    The DSDF format is defined by das2 ICD at DOI: 10.5281/zenodo.3588534
@@ -635,8 +693,8 @@ SEE ALSO:
 def main():
 	global das2, U
 
-	sUsage = "dasflex_sdef [options] INPUT"
-	psr = MyOptParse(prog="dasflex_sdef", usage="sUsage")
+	psr = MyOptParse(prog="dasflex_import",
+		usage="dasflex_import [options] [FILE_OR_DIR ...]")
 
 	sDef = None
 	if os.getenv('DASFLEX_CONFIG'):
@@ -663,7 +721,7 @@ def main():
 				perr("ERROR: Argument '-l' can not be used with directory processing");
 				return 13
 			if not os.path.isdir(opts.sInRoot):
-				perr("ERROR: DSDF root directory '%d' is not a directory."%opts.sInRoot)
+				perr("ERROR: DSDF root directory '%s' is not a directory."%opts.sInRoot)
 				return 13
 
 			perr("INFO: Reading all dsdf files under %s"%opts.sInRoot)
@@ -674,6 +732,7 @@ def main():
 	
 	if (len(lInPaths) > 1) and opts.sLocalId:
 		perr("Argument '-l' can only be used when processing files one at a time.")
+		return 13
 	
 	if opts.sConfig == None:
 		perr("Server configuration file not specified")
@@ -703,60 +762,74 @@ def main():
 		sCatRoot = opts.sOutRoot
 
 
+	out = U.catalog.Writer()
+
 	# Pass 1: Generate/Update source sets from regular *.dsdf files
 	lLocalSrcIds = []
+	lSingles = []
+	lFailed = []       # DSDFs that could not be converted, reported at the end
 	for sItem in lInPaths:
 		if os.path.isdir(sItem):
-			lMore = makeSubSets(fLog, dConf, sCatRoot, opts.sInRoot, sItem, opts.bSocSrc)
-			if lMore == None:
-				return 13
-			lLocalSrcIds += lMore
+			lLocalSrcIds += makeSubSets(
+				fLog, dConf, sCatRoot, opts.sInRoot, sItem, opts.bSocSrc, out, lFailed)
 		else:
+			if bname(sItem) == '_dirinfo_.dsdf': continue   # see pass 2
 			sLocalId = makeSrcSet(
-				fLog, dConf, sCatRoot, opts.sInRoot, sItem, opts.bSocSrc, opts.sLocalId
+				fLog, dConf, sCatRoot, opts.sInRoot, sItem, opts.bSocSrc, out, opts.sLocalId
 			)
 			if sLocalId == None:
-				return 13
+				lFailed.append(sItem)
+				continue
 			lLocalSrcIds.append(sLocalId)
+			lSingles.append((sItem, sLocalId))
 	
 
 	# Pass 2: Write the _dirinfo_.dsdf we find to catalogs, making them if needed
 	for sItem in lInPaths:
 		if os.path.isdir(sItem):
-			lMore = writeCatTitles(fLog, dConf, sCatRoot, opts.sInRoot, sItem)
+			lMore = writeCatTitles(fLog, dConf, sCatRoot, opts.sInRoot, sItem, out)
 			if lMore == None:
 				return 13
 			_maybeAddDirId(lLocalSrcIds, lMore)
 		else:
 			if bname(sItem) != '_dirinfo_.dsdf': continue	
-			sLocalId = writeACatTitle(fLog, dConf, sCatRoot, opts.sInRoot, sItem, opts.sLocalId)
+			sLocalId = writeACatTitle(fLog, dConf, sCatRoot, opts.sInRoot, sItem, opts.sLocalId, out)
 			if sLocalId == None:
 				return 13
 			_maybeAddDirId(lLocalSrcIds, sLocalId)
 
-
-	# Part 3: Walk backwards up the tree updating catalogs as you go
-	for sLocalId in lLocalSrcIds:
-		lUpdates = U.catalog.updateFromSrc(fLog, dConf, sCatRoot, sLocalId)
-		if not lUpdates:
-			return 7
-		perr("Node Update: %s"%("\n             ".join(lUpdates)))
+	# ... and for DSDFs given one by one, the ones beside and above them
+	for (sItem, sLocalId) in lSingles:
+		dirInfoAbove(fLog, dConf, sCatRoot, sItem, sLocalId, out)
 
 
-	# Part 4: Generate new listings after the import
+	# The sources that did convert are worth having in the catalog, so the
+	# run is finished for them, and the exit value says it was not clean.
+	nRet = 0
+	if lFailed:
+		perr("NOT IMPORTED, see the errors above:\n            %s"%(
+			"\n            ".join(lFailed)))
+		nRet = 13
+
+	# Part 3: Bring the catalog levels above what was imported up to date
 	if len(lLocalSrcIds) == 0:
 		perr("No changes. Root data source lists not updated")
-		return 0
-	else:
-		perr("Updating global lists")
+		return nRet
 
-	lWrote = U.catalog.updateLists(fLog, dConf, sCatRoot)
-	if not lWrote:
+	U.catalog.refreshAbove(fLog, dConf, sCatRoot, lLocalSrcIds, out)
+
+	# Part 4: Generate new listings after the import
+	if not U.catalog.updateLists(fLog, dConf, sCatRoot, out):
 		return 8
-	perr("List Update: %s"%("\n             ".join(lWrote)))
-		
-	return 0
+
+	lLines = U.catalog.changeLines(out, sCatRoot)
+	if lLines:
+		perr("Catalog:    %s"%("\n            ".join(lLines)))
+	else:
+		perr("Catalog:    no changes")
+
+	return nRet
 
 # ########################################################################## #
 if __name__ == '__main__':
-	main()
+	sys.exit(main())

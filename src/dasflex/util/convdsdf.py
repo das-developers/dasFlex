@@ -8,6 +8,7 @@ import json  # <-- for debugging, remove before commit
 from os.path import dirname as dname
 from os.path import basename as bname
 from io import StringIO
+import re
 
 from . import formats
 
@@ -146,8 +147,6 @@ def loadDsdf(dConf, sName, sPath, fLog):
 		
 		"""
 		dDsdf = {}
-
-		fLog.write("Reading: %s"%sPath)
 
 		fIn = open(sPath, encoding='UTF-8')
 		dDsdf = _rawReadDsdf(fIn, fLog)
@@ -424,8 +423,8 @@ def _mergeSrcCoordInfo(dOut, dProps, fLog):
 	dTime['props']['max']['set'] = {'param':sEndKey, 'required':True}
 	
 	if 'validRange' in dProps:
-		lTimeRng = [ s.strip() for s in dProps['validRange']['00'].split('to') ]
-		if len(lTimeRng) > 1:
+		lTimeRng = _validRange(dProps['validRange']['00'], fLog)
+		if lTimeRng:
 			dTime['validRange'] = lTimeRng
 	
 	if 'requiresInterval' in dProps:
@@ -557,7 +556,7 @@ class DsdfParam(object):
 		"""
 		lParam = [s.strip() for s in sValue.split('|') ]
 		if len(lParam) == 0:
-			raise ValueError("%s: Key %s has no value"%(sPath, sName))
+			raise ValueError("%s: Key %s has no value"%(sPath, sKey))
 
 		self.sName = lParam[0].lower()
 		self.sLabel = lParam[0]
@@ -847,6 +846,67 @@ def _mergeDas2Params(dOut, dProps, fLog):
 	#    }	
 						
 	
+def _validRange(sValue, fLog):
+	"""Split a DSDF validRange, 'BEGIN to END [UTC]', into its two ends.
+
+	The trailing UTC is a das2 units string.  It is dropped here so that
+	the catalog holds two plain times, or a time and the word "now", which
+	is what the programs that read the catalog expect.  Times in a DSDF
+	are to be readable by DasTime (day of year forms included); one that
+	is not gets a warning and is passed on as written, the admin may know
+	something this program does not.
+
+	Returns: A two element list, or None if the value has no ' to ' in it.
+	"""
+	lRng = [s.strip() for s in re.split(r'\s+to\s+', sValue.strip(), 1)]
+	if len(lRng) != 2:
+		fLog.write("   WARNING: validRange '%s' is not 'BEGIN to END', "
+		           "ignored"%sValue)
+		return None
+
+	if lRng[1].lower().endswith('utc'):
+		lRng[1] = lRng[1][:-3].strip()
+
+	for s in lRng:
+		if s.lower() == 'now': continue
+		try:
+			das3.DasTime(s)
+		except ValueError:
+			fLog.write("   WARNING: validRange end '%s' can not be read as "
+			           "a time"%s)
+	return lRng
+
+
+def _checkExampleFormats(dOut, fLog):
+	"""Drop examples that ask for an output format this source does not
+	have.  Run after the formats section is in place.
+
+	An example with a dead link on a public page is worse than one example
+	fewer, and the importer's log is where the admin will see why.
+	"""
+	dIface = dOut.get('interface', {})
+	lKeep = []
+	for dExample in dIface.get('examples', []):
+		bOkay = True
+		for sKey in dExample['settings']:
+			lPath = sKey.split('/')
+			if lPath[0] != 'formats': continue
+			dAt = dIface
+			for sPart in lPath:
+				dAt = dAt.get(sPart) if isinstance(dAt, dict) else None
+			if not (isinstance(dAt, dict) and ('set' in dAt)):
+				fLog.write("   WARNING: example '%s' dropped, the source has "
+				           "no output format '%s'"%(
+				           dExample.get('label', '?'), lPath[1]))
+				bOkay = False
+		if bOkay:
+			lKeep.append(dExample)
+
+	if 'examples' in dIface:
+		if lKeep: dIface['examples'] = lKeep
+		else:     del dIface['examples']
+
+
 def _mergeExamples(dOut, dProps, sBaseUrl, fLog):
 	'''Merge in examples from the DSDF into the interface section.
 	
@@ -867,6 +927,15 @@ def _mergeExamples(dOut, dProps, sBaseUrl, fLog):
 	   "option.extra":    (optional - Set if extra parameters not parsable)
 	   "option.[A, B, ]:  (optional - Set if extra parameters are flags)
 	}
+
+	The DSDF keys, where NN ties the lines of one example together:
+
+	   exampleRange_NN    = 'BEGIN to END [UTC] [| LABEL]'   (required)
+	   exampleParams_NN   = 'reader options'
+	   exampleInterval_NN = seconds, for sources that require an interval
+	   exampleFormat_NN   = 'cdf'     the output format, one of the names
+	                        in the formats section (das, csv, cdf, ...).
+	                        Left out, the example gives a das stream.
 	
 	Args:
 		dOut - The output HttpStreamSrc object which must have it's
@@ -906,7 +975,7 @@ def _mergeExamples(dOut, dProps, sBaseUrl, fLog):
 		lTmp = [s.strip() for s in dProps['exampleRange'][sNum].split('|', 1)]
 		sLabel = lTmp[1] if len(lTmp) > 1 else ''
 
-		lTmp = [s.strip() for s in lTmp[0].split('to')]
+		lTmp = [s.strip() for s in re.split(r'\s+to\s+', lTmp[0], 1)]
 		
 		if len(lTmp) < 2: continue  # Invalid range string
 			
@@ -966,6 +1035,13 @@ def _mergeExamples(dOut, dProps, sBaseUrl, fLog):
 				lFlags = sOpts.split()
 				for sFlag in lFlags:
 					dQuery['options/props/%s'%sFlag.lower()] = True
+
+		# The output format.  Whether the source has it is not known yet,
+		# the formats section is made after this, see _checkExampleFormats
+		if sNum in dProps.get('exampleFormat', {}):
+			sFmt = dProps['exampleFormat'][sNum].strip().lower()
+			if sFmt:
+				dQuery['formats/%s/props/enabled'%sFmt] = True
 
 		#if sBaseUrl[-1] in ('?','&'): sSep = ""
 		#elif '?' in sBaseUrl: sSep = '&'
@@ -1069,8 +1145,8 @@ def makeGetSrc(fLog, dConf, sPath, sLocalId = None, lFilters = []):
 
 	# potentially override the base url and set the protocol convention
 	if not sLocalId:
-		if ('localId' in dProps) and ('00' in dProps['localId']):
-			sLocalId == dProps['localId']['00']
+		if ('localId' in dDsdf) and ('00' in dDsdf['localId']):
+			sLocalId = dDsdf['localId']['00']
 		else:
 			raise ValueError("localId not supplied and not in %s"%sPath)
 
@@ -1156,6 +1232,7 @@ def makeGetSrc(fLog, dConf, sPath, sLocalId = None, lFilters = []):
 	# Provide examples for external interfaces
 	_mergeExamples(dOut, dDsdf, sBaseUrl, fLog)
 	_mergeFormat(dConf, dOut, dDsdf, fLog)
+	_checkExampleFormats(dOut, fLog)
 
 	return dOut
 
@@ -1372,6 +1449,7 @@ def makeSockSrc(fLog, dConf, sPath, sLocalId=None):
 	# Provide examples for external interfaces
 	_mergeExamples(dOut, dDsdf, sBaseUrl, fLog)
 	_mergeWsFormat(dConf, dOut, dDsdf, fLog)
+	_checkExampleFormats(dOut, fLog)
 
 	return dOut
 

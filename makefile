@@ -83,7 +83,7 @@ handlers/resource.py handlers/verify.py \
 \
 scripts/cgimain.py scripts/cgilog.py scripts/wsgimain.py scripts/wsgilog.py \
 scripts/websocd.py scripts/cupdate.py \
-scripts/das2test.py scripts/mkroot.py scripts/cadd.py \
+scripts/das2test.py scripts/mkroot.py scripts/cimport.py \
 scripts/queue.py scripts/workd.py \
 \
 tasks/__init__.py tasks/cachetask.py tasks/queue.py \
@@ -128,7 +128,7 @@ root/Examples/Waveform/vgr_data/WFROWPFX.FMT \
 
 SRC_FILES:=$(patsubst %,src/dasflex/%,$(SRC)) pyproject.toml MANIFEST.in
 
-SCRIPTS:=websocd cupdate das2test mkroot cadd queue workd
+SCRIPTS:=websocd cupdate das2test mkroot cimport queue workd
 SCRIPT_MOD:=$(patsubst %,dasflex.scripts.%,$(SCRIPTS))
 
 # ########################################################################### #
@@ -185,15 +185,15 @@ endif
 	@for MOD in $(SCRIPT_MOD) ; do ./test_srv/bin/python -m $$MOD -h ; done
 	./test_srv/bin/python -m unittest dasflex.webutil.auth dasflex.webutil.webio \
 	   dasflex.webutil.cache dasflex.tasks.queue dasflex.tasks.cachetask \
-	   dasflex.scripts.workd
+	   dasflex.scripts.workd dasflex.util.catalog
 	./test_srv/bin/dasflex_mkroot $(PWD)/test_srv BUILD_HOST
 
 # Test importing DSDF files
 test_dsdf:
-	./test_srv/bin/dasflex_cadd -o tmp -c test_srv/etc/dasflex.conf -d test test/Juno/Ephemeris/Jovicentric.dsdf
-	./test_srv/bin/dasflex_cadd -I -c test_srv/etc/dasflex.conf -d test
-	./test_srv/bin/dasflex_cadd -I -c test_srv/etc/dasflex.conf -d test_srv/dsdf
-	./test_srv/bin/dasflex_cupdate $(PWD)/test_srv/etc/dasflex.conf
+	./test_srv/bin/dasflex_import -o tmp -c test_srv/etc/dasflex.conf -d test test/Juno/Ephemeris/Jovicentric.dsdf
+	./test_srv/bin/dasflex_import -I -c test_srv/etc/dasflex.conf -d test
+	./test_srv/bin/dasflex_import -I -c test_srv/etc/dasflex.conf -d test_srv/dsdf
+	./test_srv/bin/dasflex_update -c $(PWD)/test_srv/etc/dasflex.conf
 
 # Test legacy queries
 test_das2:

@@ -4,7 +4,7 @@ schema.
 
 TEMPORARY TOOL.  Catalogs imported before November 2026 carry an early draft
 of the cache section that the cache solver (dasflex/webutil/cache.py) does
-not read.  Importing the DSDF again with dasflex_cadd produces the current
+not read.  Importing the DSDF again with dasflex_import produces the current
 schema and is the proper fix; this script is for catalogs where the original
 DSDF files are not at hand, or a re-import is not wanted yet.
 
@@ -240,7 +240,7 @@ def patchFile(sPath, bWrite, bDropComments):
 
 	dSrc['cache'] = dNew
 
-	# Same formatting dasflex_cadd uses.  Write beside the target and
+	# Same formatting dasflex_import uses.  Write beside the target and
 	# rename over it, so a reader never sees half a file; the server may be
 	# answering requests from this catalog right now.
 	sTmp = "%s.%d.tmp"%(sPath, os.getpid())
