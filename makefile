@@ -219,6 +219,12 @@ test_model:
 	./test_srv/bin/python test/cut_http_hdrs.py test_data/model.d2t
 	./test_srv/bin/das_verify test_data/model.d2t
 
+# A das1 reader, run and converted by das2_from_das1
+test_das1:
+	./test/cgi_main.sh /source/examples/das1/flex read.time.inter=1200 read.time.min=2000-12-30 read.time.max=2000-12-31 > test_data/das1.d2s
+	./test_srv/bin/python test/cut_http_hdrs.py test_data/das1.d2s
+	./test_srv/bin/das_verify test_data/das1.d2s
+
 test_avg:
 	./test/cgi_main.sh /source/examples/spectra/flex bin.time.max=10 read.time.min=1979-03-01T12:26:11 read.time.max=1979-03-01T12:29:24 > test_data/spectra.d2s
 	./test_srv/bin/python test/cut_http_hdrs.py test_data/spectra.d2s
@@ -234,7 +240,7 @@ test_cdf:
 	./test_srv/bin/python test/cut_http_hdrs.py test_data/waveform.cdf
 	./test_srv/bin/das_cdfinfo test_data/waveform.cdf
 
-test_data: $(DAS2C_TEST_LIBS) $(DAS2C_TEST_PROGS) test_random test_model test_avg test_csv test_cdf
+test_data: $(DAS2C_TEST_LIBS) $(DAS2C_TEST_PROGS) test_random test_model test_das1 test_avg test_csv test_cdf
 
 # End-to-end cache spot check: push a task for the builtin spectra
 # example, drain it with the worker, verify the block on disk.  Needs

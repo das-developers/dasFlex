@@ -37,6 +37,11 @@ who run a server, not a full history; `git log` has the rest.
 
 - `Examples/Chirp`, an example das3 source with a short reader to copy.
 
+- **das1 readers can be served.**  A DSDF with a `reader` and none of
+  `das2Stream`, `das3Stream` or `qstream` is taken to describe a das1
+  reader.  A copy of the SDF is kept in the catalog as `das1.pro` for
+  the converter to read
+
 - `dasflex_queue workers` shows the daemon's worker processes, and
   `dasflex_queue flush SOURCE` removes a source's waiting requests.
   `dasflex_import -I` does that flush itself when a source is imported

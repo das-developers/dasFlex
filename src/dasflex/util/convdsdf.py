@@ -9,6 +9,7 @@ from os.path import dirname as dname
 from os.path import basename as bname
 from io import StringIO
 import re
+import shlex
 
 from . import formats
 
@@ -155,6 +156,11 @@ def loadDsdf(dConf, sName, sPath, fLog):
 		if len(dDsdf) == 0:
 			raise ValueError("Data source file %s is empty"%sPath)
 
+		# Say "takes an interval" the das2 way, so that the rest of the
+		# import and das2 client programs know to send one.
+		if _isDas1(dDsdf) and _das1Ephemeris(dDsdf):
+			dDsdf['requiresInterval'] = {'00':'1'}
+
 		dDsdf['__path__'] = sPath  # Save case-sensitive name and disk path
 		dDsdf['__name__'] = bname(sName)
 
@@ -247,6 +253,37 @@ def _isPropTrue(dProps, key):
 		return True
 	
 	return False
+
+def _isDas1(dProps):
+	"""Does this DSDF describe a das1 reader?
+
+	das1 readers write bare big-endian floats and leave the description
+	of them to the DSDF.  There is no key for that, it is what a DSDF with
+	a reader means when it claims none of the stream types.
+	"""
+	if 'reader' not in dProps: return False
+	for sKey in ('qstream', 'das2Stream', 'das3Stream'):
+		if _isPropTrue(dProps, sKey): return False
+	return True
+
+def _das1Ephemeris(dProps):
+	"""das1 readers that take an interval ahead of the times are known by
+	their form.  das2_from_das1 goes by the same two keys, the two tests
+	have to agree or the reader gets its arguments out of place.
+	"""
+	return (dProps.get('form',{}).get('00','').strip().lower() == 'x_multi_y') \
+		and ('items' in dProps)
+
+def _readerOutput(dProps):
+	"""What the first command of a source writes: [type, version, variant]
+
+	The server does not run a das1 reader itself.  das2_from_das1 runs it
+	and converts as the data arrive, so a das1 source starts out as das2.
+	"""
+	if _isPropTrue(dProps, 'qstream'):    return ['qstream', None, 'binary']
+	if _isPropTrue(dProps, 'das2Stream'): return ['das', '2', 'binary']
+	if _isPropTrue(dProps, 'das3Stream'): return ['das', '3', 'binary']
+	return ['das', '2', 'binary']
 
 def _dropKey(dDict, sKey):
 	"""If the given dictionary has a top level key named 'internal', remove
@@ -1078,15 +1115,7 @@ def _mergeFormat(dConf, dOut, dProps, fLog):
 		if sServer != sMe:
 			dOut['interface']['formats'] = {}
 	
-	lRdrOut = ['das', '1', 'binary']  # The default
-	if _isPropTrue(dProps, 'qstream'):
-		lRdrOut = ['qstream', None, 'binary']
-
-	elif _isPropTrue(dProps, 'das2Stream'):
-		lRdrOut = ['das', '2', 'binary']
-		
-	elif _isPropTrue(dProps, 'das3Stream'):
-		lRdrOut = ['das', '3', 'binary']
+	lRdrOut = _readerOutput(dProps)
 
 	# Add our supported output conversion interface controls and parameters
 	dOut['interface']['formats'] = formats.getFormatSelection(dConf, lRdrOut)
@@ -1279,15 +1308,7 @@ def _mergeWsFormat(dConf, dOut, dProps, fLog):
 		if sServer != sMe:
 			dOut['interface']['formats'] = {}
 	
-	lRdrOut = ['das', '1', 'binary']  # The default
-	if _isPropTrue(dProps, 'qstream'):
-		lRdrOut = ['qstream', None, 'binary']
-
-	elif _isPropTrue(dProps, 'das2Stream'):
-		lRdrOut = ['das', '2', 'binary']
-		
-	elif _isPropTrue(dProps, 'das3Stream'):
-		lRdrOut = ['das', '3', 'binary']
+	lRdrOut = _readerOutput(dProps)
 
 	# Add our supported output conversion interface controls and parameters
 	dOut['interface']['formats'] = formats.getFormatSelection(dConf, lRdrOut, True)
@@ -1455,7 +1476,47 @@ def makeSockSrc(fLog, dConf, sPath, sLocalId=None):
 
 # ########################################################################## #
 
-def makeInternal(fLog, dConf, sPath, sLocalId, lFilters = []):
+def _das1Command(dConf, dProps, sLocalId, sDas1Path):
+	"""The start of the command that stands in for a das1 reader
+
+	das2_from_das1 reads the copy of the DSDF kept in the catalog, runs the
+	reader named there and writes a das2 stream.  It builds the packet
+	header from the DSDF, so the keys it can not do without are checked
+	here, at import, where the person who can fix the file sees the message.
+	"""
+	sPath = dProps['__path__']
+	tForms = ('x_multi_y', 'x_tagged_y_scan', 'x_y_z')
+
+	sForm = dProps.get('form',{}).get('00','').strip().lower()
+	if not sForm:
+		raise ValueError(
+			"%s: has none of the keys das2Stream, das3Stream or qstream, so "
+			"it is taken to describe a das1 reader, but the 'form' key such "
+			"a reader needs is missing.  If the reader writes a das2 stream "
+			"add the line: das2Stream = 1"%sPath
+		)
+	if sForm not in tForms:
+		raise ValueError("%s: das1 form '%s' is not known, use one of: %s"%(
+			sPath, sForm, ', '.join(tForms)
+		))
+
+	# Only seen for a file that sets requiresInterval by hand, loadDsdf
+	# sets it for the ones das2_from_das1 gives an interval
+	if _isPropTrue(dProps, 'requiresInterval') and not _das1Ephemeris(dProps):
+		raise ValueError(
+			"%s: requiresInterval is set, but a das1 reader is given an "
+			"interval only when it has form = x_multi_y and an 'items' key"%sPath
+		)
+
+	if not sDas1Path:
+		from . import catalog
+		sDas1Path = catalog.sourceFiles(dConf['DATASRC_ROOT'], sLocalId)['das1']
+
+	return "%s %s"%(
+		dConf.get('DAS1_TO_DAS2', 'das2_from_das1'), shlex.quote(sDas1Path)
+	)
+
+def makeInternal(fLog, dConf, sPath, sLocalId, lFilters = [], sDas1Path = None):
 	"""Get all the items needed for the internal server interface that are
 	not to be sent out to the clients.  This includes:
 
@@ -1470,21 +1531,23 @@ def makeInternal(fLog, dConf, sPath, sLocalId, lFilters = []):
 	Args:
 		lFilters - A list of filter plugins for items like PSD 
 		           and SPICE X-Forms
+
+		sDas1Path - Where the copy of a das1 DSDF is going to be written,
+		           the first command of a das1 source reads it.  Not used
+		           for other sources.  If None the standard place in the
+		           server's catalog is used.
 	"""
 
 	dOut = {}
 
 	sName = bname(sPath).replace(".dsdf","")
 	dProps = loadDsdf(dConf, sName, sPath, fLog)
+	bDas1 = _isDas1(dProps)
 	
 	# Save the mime-type for the command inputs and outputs
-	dOutType = {'type':"das",'version':"1.1"}
-	if _isPropTrue(dProps, 'qstream'):
-		dOutType = {'type':"qstream"}
-	elif _isPropTrue(dProps, 'das2Stream'):
-		dOutType = {'type':'das','version':'2'}
-	elif _isPropTrue(dProps, 'das3Stream'):
-		dOutType = {'type':'das','version':'3'}
+	lRdrOut = _readerOutput(dProps)
+	dOutType = {'type':lRdrOut[0]}
+	if lRdrOut[1]: dOutType['version'] = lRdrOut[1]
 
 	(
 		sBegKey, sEndKey, sResKey, sIntKey, sOptKey, sFmtKey, sVerKey, sKeyComp
@@ -1521,7 +1584,7 @@ def makeInternal(fLog, dConf, sPath, sLocalId, lFilters = []):
 		# Look for $(PARAMS) substitutions in the file to make a read.options
 		# subsitution in the command line
 		iBeg = sRdr.find('$(PARAMS')
-		if iBeg != -1:
+		if (iBeg != -1) and (not bDas1):
 			iEnd = sRdr[iBeg:].find(')')
 			if iEnd == -1:
 				fLog.write("Invalid DSDF: %s"%dProps['__path__'])
@@ -1535,11 +1598,17 @@ def makeInternal(fLog, dConf, sPath, sLocalId, lFilters = []):
 			if len(lSub) > 1:
 				sOptTplt = '#[%s # @ # %s]'%(sOptKey, lSub[1])
 			else:
-				sOptTplt3 = '#[%s # @ #]'%sOptKey
+				sOptTplt = '#[%s # @ #]'%sOptKey
 
 			sCmd = "%s%s%s"%(sRdr[:iBeg], sOptTplt, sRdr[iEnd+1:])
 		else:
 			sCmd = sRdr
+
+		# A das1 reader is not run from here.  das2_from_das1 takes the
+		# same arguments a das2 reader does, in the same order, and passes
+		# them on to the reader named in its copy of the DSDF.
+		if bDas1:
+			sCmd = _das1Command(dConf, dProps, sLocalId, sDas1Path)
 
 		#lBaseName.append({sF:'timeres', sA:["_", "#[%s#@#]"%sResKey, "s"]})
 
@@ -1560,6 +1629,8 @@ def makeInternal(fLog, dConf, sPath, sLocalId, lFilters = []):
 
 		dReader['label']  = 'Reader'
 		dReader['title']  = 'Full resolution upstream data reader'
+		if bDas1:
+			dReader['title'] = 'Full resolution das1 reader, converted to das2 as it runs'
 		dReader['output'] = dOutType
 		dReader['order']  = 1
 		sRdr = dOutType['type']
@@ -1740,9 +1811,12 @@ def makeInternal(fLog, dConf, sPath, sLocalId, lFilters = []):
 		dDefParams["flex"] = {"format.type":"das","format.version":"3"}
 		
 	else:
-		# Still default to das1 for readers, but assume das2 is wanted
-		lRdrOut = ['das', '1', 'binary']
+		# A das1 reader, or a source with no reader of its own.  das1 is
+		# converted by the first command, see _readerOutput().
+		lRdrOut = ['das', '2', 'binary']
 		dDefParams["das2"] = {"format.type":"das","format.version":"2"}
+		if bDas1:
+			dDefParams["flex"] = {"format.type":"das","format.version":"2"}
 
 
 	# Add our supported output conversion interface controls and parameters
@@ -1769,6 +1843,18 @@ def makeD2t(fLog, dConf, sPath):
 		# parser.  Try to route around the problem by dropping extra stuff
 		,'paramValInfo'
 	)
+
+	# To a das2 client a das1 source is a das2 source, the conversion is
+	# the server's business.  The keys that describe the reader's bare
+	# output mean nothing to it, and y_coordinate alone can hold a thousand
+	# numbers.
+	if _isDas1(dProps):
+		tDrop += (
+			'form', 'items', 'ny', 'label(', 'format', 'x_parameter', 'x_unit',
+			'x_sample_width', 'y_parameter', 'y_unit', 'y_coordinate',
+			'z_parameter', 'z_unit', 'z_fill'
+		)
+		dProps['das2Stream'] = {'00':'1'}
 
 	tSingletons = (
 		'description','das2Stream','qstream','validRange','server',
@@ -1835,21 +1921,37 @@ def makeD2t(fLog, dConf, sPath):
 
 def makeDas1(fLog, dConf, sPath):
 
-	# If this does not have das2stream or qstream for formats, output the
-	# dsdf itself
+	# For a das1 reader, output the dsdf itself.  das2_from_das1 reads it
+	# each time the source is queried, see _das1Command().
 	sName = bname(sPath).replace(".dsdf","")
 	dProps = loadDsdf(dConf, sName, sPath, fLog)
 
-	if (not _isPropTrue(dProps, 'qstream')) and \
-	   (not _isPropTrue(dProps, 'das2Stream')) and \
-	   (not _isPropTrue(dProps, 'das3Stream')):
-
-		fIn = open(sPath, 'r')
-		sDsdf = fIn.read()
-		fIn.close()	
-		return sDsdf
-	else:
+	if not _isDas1(dProps):
 		return None
+
+	# das2_from_das1 puts every key it has no use for in the stream header.
+	# The ones that are instructions to this server, access rules among
+	# them, are not for clients to read, so those lines are left out.
+	tDrop = (
+		'localid', 'readaccess', 'groupaccess', 'securityrealm', 'reducer',
+		'dropparams', 'requiresinterval', 'cachelevel', 'example', 'param',
+		'server'
+	)
+
+	lOut = []
+	bDropping = False   # True inside a dropped value that runs over lines
+	bContinued = False  # True if the line before ended with a '$'
+	with open(sPath, 'r') as fIn:
+		for sLine in fIn:
+			sCode = sLine.split(';')[0].strip()
+			if not bContinued:
+				sKey = sCode.split('=')[0].strip().lower()
+				bDropping = sKey.startswith(tDrop)
+			bContinued = sCode.endswith('$')
+			if not bDropping:
+				lOut.append(sLine)
+
+	return ''.join(lOut)
 
 	
 

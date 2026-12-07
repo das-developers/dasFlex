@@ -1,0 +1,55 @@
+; This is a DSDF file.  It can be read by the source importer dasflex_import,
+; to generate data source definitions for various APIs.
+;
+; To create the internal and external source definitions from this file run:
+;
+;    export PYTHONPATH=%(PY_PATH)s
+;   %(DASFLEX_BIN)s/dasflex_import -I -c CONFIG_FILE Das1.dsdf
+;
+; This definition is for a das1 reader, the kind written in the 1990s.  Such
+; a reader writes records of big-endian floats and nothing else: no headers,
+; no packet tags.  What the numbers are is said here, by the keys
+;
+;    form, items (or ny), label(N), y_coordinate, the x_, y_ and z_ keys
+;
+; A DSDF with a reader and none of the lines  das2Stream = 1,
+; das3Stream = 1  or  qstream = 1  is taken to describe a das1 reader.  The
+; server then does not run the reader itself.  It runs
+;
+;    das2_from_das1 COPY_OF_THIS_FILE [INTERVAL] BEGIN END
+;
+; which starts the reader named below, reads its output and writes a das2
+; stream.  From there on the source is an ordinary das2 source: das2 text,
+; CSV and CDF output all work.  The copy of this file is kept in the catalog
+; beside internal.json and, like it, is not shown to clients.
+;
+; The data are the position of the Cassini spacecraft on the day of its
+; Jupiter flyby, as written by the mission ephemeris reader and played back
+; by Das1/reader.py.
+
+; Required Items
+localId = 'Examples/Das1'
+description = 'Cassini at Jupiter, an example of a das1 reader'
+reader = 'env PYTHONPATH=%(PY_PATH)s %(PY_INTERPRETER)s %(INST_DIR)s/Das1/reader.py 1'
+techContact = 'Your Name <your.name@yourplace.edu>'
+
+; The das1 description of the reader output, as in the mission DSDF.
+; form = x_multi_y together with items marks a reader that makes one record
+; every INTERVAL seconds, so the interval is asked for and handed over ahead
+; of the times.
+form = x_multi_y
+items = 5
+label(0) = 'R!DJ!N'
+label(1) = 'Lon!DIII!N'
+label(2) = 'MLat'
+label(3) = 'LT'
+label(4) = 'Io Phase'
+
+; Optional Items
+validRange = '2000-12-30 to 2000-12-31'
+exampleRange_00 = '2000-12-30 to 2000-12-31 | The day of closest approach'
+exampleInterval_00 = 600
+reducer = not_reducible
+
+; This reader takes no options, so none are passed on to it
+dropParams = 1

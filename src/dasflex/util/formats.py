@@ -5,7 +5,6 @@ import json
 
 from dasflex import conf
 
-g_sDas1File = 'das1.pro'
 g_sParamSecFrac = "format.secfrac"
 g_sParamSigDigit = "format.sigdigit"
 g_sParamDelim = "format.delim"
@@ -478,29 +477,12 @@ def getCommands(dConf, lRdrOut):
 
 	if sRdr == 'das':
 		
-		# If this is a das1 stream, add in the converter for to get to das2
-		if sVer == '1.0': # Raw big-endian floats
-			sCmd = 'das2_from_das1'
-			if 'DAS1_TO_DAS2' in dConf: sCmd = dConf['DAS1_TO_DAS2']
+		# Plain das1 readers (bare big-endian floats) are not seen here.
+		# das2_from_das1 runs such a reader itself, so the importer makes it
+		# the first command of the source and reports the output as das2.
+		# See convdsdf._das1Command().
 
-			dFormatters['das1_to_das2'] = {
-				'label':sCmd,
-				'title':'Das v1 to v2 converter',
-				'template':[
-					"%s #[_THIS_DIRECTORY_]/%s #%s #%s #[%s#@#]"%(
-						sCmd, g_sDas1File, sKeyBeg, sKeyEnd, sKeyIntr
-					)
-				],
-				'activation':[{'key':'format.version','value':"2", 'compare':'ge'}],
-				'input':{'type':'das','version':'1'},
-				'output':{'type':'das','version':'2'},
-				'order': 2
-			}
-
-			# Now act as if my version was v2 :)
-			sVer = '2'
-
-		elif sVer == '1.1': # Tagged stream (B0, etc.)
+		if sVer == '1.1': # Tagged stream (B0, etc.)
 			sCmd = 'das2_from_tagged_das1'
 			dFormatters['das1_to_das2'] = {
 				'label':sCmd,

@@ -25,7 +25,10 @@ versions = {'Catalog':'0.5', 'SourceSet':'0.1', 'HttpStreamSrc':'0.7'}
 
 # The source definition files that can sit in one data source's directory.
 # A directory that holds any of these is a data source, not a catalog level.
-g_tSrcFiles = (g_sStdDas3, g_sStdRt, g_sStdDas2, g_sStdDas1)
+# The copy of a das1 DSDF (g_sStdDas1) is not one of them.  It is there for
+# das2_from_das1 to read and holds the reader's command line, so like
+# internal.json it is not listed in a SourceSet node and not served.
+g_tSrcFiles = (g_sStdDas3, g_sStdRt, g_sStdDas2)
 
 
 class Writer(object):
@@ -357,15 +360,6 @@ def makeSrcSet(fLog, dConf, sSet, lInput, sOutPath, out=None):
 				'format':'application/json',
 				'provides':['text/csv'],
 				'urls':[ "%s/%s"%(sSetUrl,g_sStdHapi2) ]
-			}
-
-		elif bname(sInPath) == g_sStdDas1:
-			dSources['das1'] = {
-				'type':'Das1DSDF', 'purpose':'primary-stream','label':'Das1 Source',
-				'description':'Legacy local source definition used by Gifferator.pro',
-				'provides':'application/octet-stream',
-				'mime':'text/plain',
-				'urls':[ "%s/%s"%(sSetUrl,g_sStdDas1) ]
 			}
 
 		elif bname(sInPath) == g_sStdVo:

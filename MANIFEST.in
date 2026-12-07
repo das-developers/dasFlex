@@ -22,6 +22,9 @@ include src/dasflex/root/Examples/Model/reader.py
 include src/dasflex/root/Examples/Model.dsdf.in
 include src/dasflex/root/Examples/Chirp/reader.py
 include src/dasflex/root/Examples/Chirp.dsdf.in
+include src/dasflex/root/Examples/Das1/reader.py
+include src/dasflex/root/Examples/Das1/cassini_jupiter_2000-12-30.bin
+include src/dasflex/root/Examples/Das1.dsdf.in
 include src/dasflex/root/Examples/Spectra/reader.sh.in
 include src/dasflex/root/Examples/Spectra.dsdf.in
 include src/dasflex/root/Examples/Waveform/reader.py

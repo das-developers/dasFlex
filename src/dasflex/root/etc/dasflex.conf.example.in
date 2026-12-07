@@ -187,7 +187,8 @@ WEBSOCKET_IFACE = localhost
 WEBSOCKET_PORT = 52242
 
 
-# Program used to upconvert das1 streams.  Only used by the U. Iowa group
+# Program that runs a das1 reader and converts its output to a das2 stream.
+# Only needed for sources whose DSDF describes a das1 reader.
 DAS1_TO_DAS2 = "das2_from_das1"
 
 # The absolute filesystem path to the data cache, only used if caching has 

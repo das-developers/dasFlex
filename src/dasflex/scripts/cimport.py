@@ -276,7 +276,9 @@ def makeSrcSet(fLog, dConf, sCatRoot, sInRoot, sPath, bSocket, out, sLocalId = N
 			_writeJsonFile(fLog, lOutput[-1], U.convdsdf.makeSockSrc(fLog, dConf, sPath, sLocalId))
 				
 		lOutput.append(dPaths['intern'])
-		dIntern = U.convdsdf.makeInternal(fLog, dConf, sPath, sLocalId, lFilters)
+		dIntern = U.convdsdf.makeInternal(
+			fLog, dConf, sPath, sLocalId, lFilters, dPaths['das1']
+		)
 		_writeJsonFile(fLog, lOutput[-1], dIntern)
 				
 		lOutput.append(dPaths['das2'])

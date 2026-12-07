@@ -100,6 +100,15 @@ well takes a person who knows the data.
 `Examples/Chirp` is a complete das3 source to copy from, `Examples/Spectra`
 a das2 one.
 
+A third kind is older than both.  A das1 reader writes records of
+big-endian floats and nothing else, the description of them is in its
+DSDF (`form`, `items`, `label(N)`, `y_coordinate` and so on).  A DSDF with
+a `reader` and neither of the lines above (nor `qstream = 1`) is taken to be
+one of these.
+The server runs it through `das2_from_das1`, which makes a das2 stream of
+the output, and treats the result as a das2 source.  `Examples/Das1` is
+one, with comments.
+
 ### Keeping data on disk: cache levels
 
 A reader that takes a while, or a query for a year of one minute averages,

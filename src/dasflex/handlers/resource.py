@@ -26,7 +26,8 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 		# internal.json sits beside the public nodes but holds the command
 		# lines, file system paths and authorization rules for a source.
 		# It is the server's own business, to a client it does not exist.
-		if bname(sFile).lower() == 'internal.json':
+		# The same goes for das1.pro, a das1 reader's command line is in it.
+		if bname(sFile).lower() in ('internal.json', 'das1.pro'):
 			U.webio.notFoundError(fLog, u"Resource '%s' doesn't exist"%sPathInfo)
 			return 17
 	else:

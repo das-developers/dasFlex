@@ -133,9 +133,8 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 
 	nMaxName = 0
 	for sItem in lItems:
-		# We only show: 
-		#  files that don't start with the name 'internal'
-		if sItem == g_sStdIntern: continue
+		# Not shown: the files only the server reads, see resource.py
+		if sItem in (g_sStdIntern, g_sStdDas1): continue
 		if len(sItem) > nMaxName: nMaxName = len(sItem)
 
 	sNameCol = " Name" + " "*(nMaxName + 4)
@@ -166,7 +165,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 		if sItem in ('.','..'): continue
 
 		sSubPath = pjoin(sDirPath, sItem)
-		if sItem == g_sStdIntern: continue
+		if sItem in (g_sStdIntern, g_sStdDas1): continue
 		sMod = _getUtcMod(sSubPath)
 
 		sDesc = ""
@@ -185,8 +184,7 @@ def handleReq(U, sReqType, dConf, fLog, form, sPathInfo):
 			sSize = _getSize(sSubPath)
 			sIcon = 'plot20.png'
 			sFormRow = None
-			if sItem == g_sStdDas1: sDesc = "das1 local source definition"
-			elif sItem == g_sStdDas2: sDesc = 'das2 http/get source definition'
+			if sItem == g_sStdDas2: sDesc = 'das2 http/get source definition'
 			elif sItem == g_sStdDas3: sDesc = 'das flex http/get source definition'
 			elif sItem == g_sStdRt:   sDesc = 'das flex web socket source definition'
 			elif sItem == g_sStdHapi2:sDesc = 'hapi2 source definition'
