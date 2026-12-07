@@ -539,7 +539,7 @@ DESCRIPTION:
 
       localId = Value      DSDF file
 
-      -l ID                Command Line, single item
+      -s ID                Command Line, single item
       -d ROOT_DIR          Command Line, relative to some root directory
 
    No matter the source, the LOCAL_ID must be usable as a legal relative
@@ -566,7 +566,10 @@ DESCRIPTION:
 
 OPTIONS:
    -h, --help  Print this help message and exit
-	
+
+   -v, --version
+               Print the version of the installed dasFlex package and exit
+
    -c FILE, --config=FILE
                Use FILE as the dasflex.conf configuration instead of locating
                it via the environment variable DASFLEX_CONFIG
@@ -578,7 +581,7 @@ OPTIONS:
                assume that the filename provides the last component of the
                local ID.
 
-   -l ID, --local-id=ID
+   -s ID, --source=ID
                Provide the local ID of the data source via the command line.
                This overrides any value provided by '-d' or in the source file
                itself. Not compatable with multiple inputs.
@@ -592,12 +595,6 @@ OPTIONS:
                Install the source definition in the catalog directory for the
                the server defined by the configuration file.  Without this
                option, all runs are test runs.
-
-   -f, --formats
-               A comma separated list of additional formats to provide. Using
-               'csv,cdf' will add UI definitions for CSV and CDF files, and
-               will also install triggers for enabling CSV and CDF output 
-               converters. (Not Yet Implimented)
 
 ENVIRONMENT:
    If present, the environment variable DASFLEX_CONFIG is used to locate the
@@ -704,7 +701,9 @@ def main():
 	psr.add_option('-c', '--config', dest="sConfig", default=sDef)
 
 	psr.add_option('-o', '--out-dir', dest="sOutRoot", default='.')
-	psr.add_option('-l','--local-id', dest="sLocalId", default=None)
+	psr.add_option('-s','--source', dest="sLocalId", default=None)
+	psr.add_option('-v', '--version', action="store_true", dest="bVersion",
+		default=False)
 	psr.add_option('-d','--dir-to-id', dest="sInRoot", default=None)
 	#psr.add_option(
 	#	'-W', '--no-web-sock', action="store_false", dest='bSocSrc', default=True
@@ -714,13 +713,19 @@ def main():
 	)
 
 	(opts,lInPaths) = psr.parse_args()
+
+	if opts.bVersion:
+		from dasflex import cmdline
+		print("dasflex %s"%cmdline.version())
+		return 0
+
 	opts.bSocSrc = False
 	opts.bIncOnly = False
 
 	if len(lInPaths) < 1:
 		if opts.sInRoot and (len(opts.sInRoot) > 0):
 			if opts.sLocalId:
-				perr("ERROR: Argument '-l' can not be used with directory processing");
+				perr("ERROR: Argument '-s' can not be used with directory processing");
 				return 13
 			if not os.path.isdir(opts.sInRoot):
 				perr("ERROR: DSDF root directory '%s' is not a directory."%opts.sInRoot)
@@ -733,7 +738,7 @@ def main():
 			return 13
 	
 	if (len(lInPaths) > 1) and opts.sLocalId:
-		perr("Argument '-l' can only be used when processing files one at a time.")
+		perr("Argument '-s' can only be used when processing files one at a time.")
 		return 13
 	
 	if opts.sConfig == None:

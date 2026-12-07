@@ -92,9 +92,13 @@ das2 server called these cache levels, and DSDF files still do.)  The
 it exists so that a client can not fill the disk by asking for every
 combination there is.
 
-Which query parameters carry the time range and the resolution is not
-written here.  It is read from the public half of the source definition,
-flex.json, under interface.coords.
+Which coordinates a source has, and the span each is valid over, is read
+from the public half of the source definition, flex.json, under
+interface.coords.  The keys that carry a coordinate's range and resolution
+are not read from anywhere, their names are fixed (dasflex/keys.py).
+
+This module works in data source keys only.  The parameter names of a web
+query are turned into keys by the web handler before anything here runs.
 """
 
 import os
@@ -107,6 +111,7 @@ from das3.dastime import DasTime
 
 from . import errors as E
 from .. import duration
+from .. import keys as K
 
 
 # ########################################################################## #
@@ -381,16 +386,24 @@ def checkMnemonics(dMnems):
 
 
 # ########################################################################## #
-# Which query parameters carry the range and resolution, from flex.json
+# The coordinates of a source and the keys that carry them
 
 def coordRoles(fLog, dIface):
-	"""Walk flex.json interface.coords and report each coordinate's
-	parameter roles, in declared order.
+	"""List the coordinates a source can be read along, in declared order,
+	with the keys that carry the range and resolution of each.
+
+	Which coordinates there are comes from flex.json, interface.coords.
+	The key names do not: they are fixed, see dasflex/keys.py, and must
+	not be taken from a file here.  flex.json does name a query parameter
+	for each role, but that is what a web client calls it.  A build
+	request from the work queue never saw a web client, and has to arrive
+	at the same keys as a query did.
 
 	:param dIface: the parsed flex.json dictionary.
 	:returns: a list of dictionaries, one per coordinate, each with the
-	   keys: name, min, max, res (parameter names, res may be None) and
-	   resUnits (units of the res parameter's value, may be None).
+	   members: name, min, max, res (key names, res is None for a source
+	   with no settable resolution) and resUnits (units of the res key's
+	   value, may be None).
 	"""
 	lCoords = []
 	dCoords = dIface.get('interface',{}).get('coords',{})
@@ -402,7 +415,11 @@ def coordRoles(fLog, dIface):
 			if sRole in dProps and isinstance(dProps[sRole], dict):
 				dSet = dProps[sRole].get('set',{})
 				if 'param' in dSet:
-					dCoord[sRole] = dSet['param']
+					dCoord[sRole] = K.coordKey(sName, sRole)
+					if dSet['param'] != dCoord[sRole]:
+						fLog.write("   INFO: flex.json has '%s' for the %s of "
+							"'%s', the cache goes by the key '%s'"%(
+							dSet['param'], sRole, sName, dCoord[sRole]))
 		if 'res' in dProps and isinstance(dProps['res'], dict):
 			dCoord['resUnits'] = dProps['res'].get('units')
 		if dCoord['min'] or dCoord['max']:
@@ -496,15 +513,23 @@ def paramsInStages(lCmds):
 # ########################################################################## #
 # A query's place among the cached parameter combinations ("identity")
 
-def identity(fLog, dCache, lReplaced, dParams, dDefaults, lCoords):
+def _isInterval(sKey):
+	"""True for the interval key of any coordinate (read.time.inter)."""
+	t = K.coordRole(sKey)
+	return (t is not None) and (t[1] == 'inter')
+
+
+def identity(fLog, dCache, lReplaced, dParams, lCoords):
 	"""Compute the cache identity leaves and the norm_params string.
+
+	A key counts with the value it has, whether the client typed it or a
+	default filled it in.  Defaults belong to query conventions and are
+	applied before this module is reached, so "left out" and "given with
+	the default value" arrive here looking the same and share blocks.
 
 	:param dCache: the internal.json "cache" dictionary.
 	:param lReplaced: the pipeline stages the cache would replace.
-	:param dParams: the full translated parameter dictionary.
-	:param dDefaults: declared defaults for the request's convention;
-	   a leaf sitting at its default is dropped so that "explicitly
-	   default" and "omitted" share one cache set.
+	:param dParams: the keys of the request, defaults already filled in.
 	:param lCoords: coordinate roles from coordRoles().
 	:returns: (sNorm, dLeaves) where dLeaves maps leaf name to a dict
 	   with 'ltr', 'raw' and 'enc' members.  On an identity-bearing
@@ -514,8 +539,8 @@ def identity(fLog, dCache, lReplaced, dParams, dDefaults, lCoords):
 	dMnems = dCache.get('mnemonics', {})
 	checkMnemonics(dMnems)
 
-	# Parameters that are coordinates, not identity: range and
-	# resolution setters, plus any interval parameter spelling.
+	# Keys that are coordinates, not identity: range, resolution and
+	# interval.
 	setExclude = set()
 	for dCoord in lCoords:
 		for sRole in ('min','max','res'):
@@ -526,12 +551,10 @@ def identity(fLog, dCache, lReplaced, dParams, dDefaults, lCoords):
 	for sName in sorted(paramsInStages(lReplaced)):
 		if sName in setExclude:          continue
 		if sName.startswith('format.'):  continue  # the fmt dir covers these
-		if sName.endswith('.inter'):     continue  # interval gate ran already
+		if _isInterval(sName):           continue  # interval gate ran already
 		if sName not in dParams:         continue
 
 		value = dParams[sName]
-		if (sName in dDefaults) and (str(value) == str(dDefaults[sName])):
-			continue  # default removal: explicitly-default == omitted
 
 		dKnob = mnemonic(dMnems, sName)
 		if dKnob is None:
@@ -905,8 +928,7 @@ class CacheSolution(object):
 		self.sResLit   = None      # 'bin-600s' | 'intrinsic'
 		self.lRanges   = []        # [(coord, sMin, sMax)]
 		self.sSetDir   = None      # abs dir: CACHE_ROOT/data/.../norm
-		self.sConv     = 'flex'    # the convention the request came under
-		self.dBuild    = {}        # parameters a build request must carry
+		self.dBuild    = {}        # keys a build request must carry
 		self.lStarts   = []        # block start DasTimes for the request
 		self.nOutside  = 0         # blocks left out, see validWindow()
 
@@ -941,13 +963,13 @@ class CacheSolution(object):
 		"""Requests for the work queue that would build the missing blocks,
 		one for each unbroken run of them.
 
-		Each carries exactly the parameters that shape the cached stages
-		(self.dBuild, see solve()) and the convention the query came under.
+		Each carries the keys that shape the cached stages, with their
+		values written out (self.dBuild, see solve()), and names no preset.
 		The daemon then arrives at the same pipeline and the same cache
-		directory as this request did.  Leave either out and it may build
-		perfectly good blocks somewhere this request will never look: for a
-		source that has both a das2 and a das3 reader, say, the default
-		output version differs between conventions.
+		directory as this request did, with nothing left for it to fill in.
+		A key left for the daemon to default could get another value there,
+		and it would build perfectly good blocks somewhere this request
+		will never look.
 		"""
 		lReqs = []
 		sCoord = self.lCoords[0]['name']
@@ -957,8 +979,7 @@ class CacheSolution(object):
 				'source': self.sSource,
 				'ranges': { sCoord: [str(dtBeg)[:19], str(dtEnd)[:19]] },
 				'res': str(self.dBlockSet['res'][0]),
-				'params': dict(self.dBuild),
-				'convention': self.sConv,
+				'keys': dict(self.dBuild),
 			}
 			if sIfOlderThan:
 				dReq['ifOlderThan'] = sIfOlderThan
@@ -1034,63 +1055,18 @@ def readPipeline(fLog, dConf, sol, dParams):
 
 
 # ########################################################################## #
-# Parameter translation, shared with the work daemon
-#
-# A client may write a query in one of several conventions (flex, das2,
-# hapi), each with its own parameter names and defaults.  The web handler
-# (handlers/d3data.py) turns those into the server's own names itself, in
-# handleReq().  The work daemon has to do the very same for a queued
-# request, or it would build blocks that differ from what a live query
-# gets.  The function below is the daemon's copy of those rules; change
-# both together until the handler is moved onto this one.
-
-def internalParams(fLog, dSrc, sConv, dQuery):
-	"""Translate a client-namespace query into internal parameter names.
-
-	:param dSrc: the parsed internal.json dictionary.
-	:param sConv: the query convention ('flex', 'das2', 'hapi', ...).
-	:param dQuery: parameters as the client sent them.
-	:returns: the translated dictionary with defaults applied.
-	"""
-	dParams = {}
-	dSect = dSrc.get('parameters', {})
-	dDefaults = dSect.get('defaults', {}).get(sConv, {})
-	for sKey in dDefaults:
-		dParams[sKey] = dDefaults[sKey]
-
-	dXlate = dSect.get('translate', {}).get(sConv, {})
-	for sKey in dQuery:
-		value = dQuery[sKey]
-		if value is None or value == '':
-			continue
-		if sKey in dXlate:
-			if dXlate[sKey]:  # some items map away to nothing
-				dParams[dXlate[sKey]] = value
-		else:
-			dParams[sKey] = value
-	return dParams
-
-
-def convDefaults(dSrc, sConv):
-	"""The declared default values for one convention, for default
-	removal during identity computation."""
-	return dSrc.get('parameters', {}).get('defaults', {}).get(sConv, {})
-
-
-# ########################################################################## #
 # The solver
 
-def solve(fLog, dConf, sLocalId, dSrc, dIface, dParams, sConv='flex',
-          dtNow=None):
+def solve(fLog, dConf, sLocalId, dSrc, dIface, dParams, dtNow=None):
 	"""Solve one request against a source's cache configuration.
 
 	:param dConf: the dasflex.conf dictionary (CACHE_ROOT is read).
 	:param sLocalId: the source's catalog local id, e.g. 'examples/spectra'.
 	:param dSrc: the parsed internal.json dictionary.
 	:param dIface: the parsed flex.json dictionary.
-	:param dParams: translated parameters, as internalParams() returns.
-	:param sConv: the convention the request arrived under, for default
-	   removal.
+	:param dParams: the keys of the request, by their internal names and
+	   with defaults filled in.  The web handler has translated a query's
+	   parameters into these, the work daemon has them from the request.
 	:param dtNow: the present moment as a DasTime, given by tests only.
 	:returns: a CacheSolution.  Check .cacheable; when False the request
 	   is served live and .reason says why in one line.  A cacheable
@@ -1103,7 +1079,6 @@ def solve(fLog, dConf, sLocalId, dSrc, dIface, dParams, sConv='flex',
 	# Local ids come out of the catalog tooling lower case, but the
 	# request path spelling reaches here, so fold rather than trust.
 	sol = CacheSolution(sLocalId.strip('/').lower())
-	sol.sConv = sConv
 
 	def _no(sWhy):
 		sol.reason = sWhy
@@ -1118,7 +1093,7 @@ def solve(fLog, dConf, sLocalId, dSrc, dIface, dParams, sConv='flex',
 		return _no("CACHE_ROOT not set in the server configuration")
 
 	for sKey in dParams:
-		if sKey.endswith('.inter'):
+		if _isInterval(sKey):
 			return _no("interval driven request (%s)"%sKey)
 
 	sol.lCoords = coordRoles(fLog, dIface)
@@ -1173,8 +1148,7 @@ def solve(fLog, dConf, sLocalId, dSrc, dIface, dParams, sConv='flex',
 			sol.dBuild[sName] = dSeen[sName]
 
 	(sol.sNorm, sol.dLeaves) = identity(
-		fLog, dCache, sol.lCmds[:sol.iBound+1], dParams,
-		convDefaults(dSrc, sConv), sol.lCoords)
+		fLog, dCache, sol.lCmds[:sol.iBound+1], dParams, sol.lCoords)
 	if sol.sNorm is None:
 		return _no("an identity parameter has no mnemonic letter")
 
@@ -1339,6 +1313,22 @@ _dTestIface = {
 }
 
 
+def _asHandler(dSrc, sConv, dQuery):
+	"""Turn a web query into keys the way the data handler does
+	(handlers/d3data.py, handleReq): the convention's defaults first, then
+	the query with its parameter names translated."""
+	dSect = dSrc.get('parameters', {})
+	dParams = dict(dSect.get('defaults', {}).get(sConv, {}))
+	dXlate = dSect.get('translate', {}).get(sConv, {})
+	for sKey in dQuery:
+		if sKey in dXlate:
+			if dXlate[sKey]:  # some items map away to nothing
+				dParams[dXlate[sKey]] = dQuery[sKey]
+		else:
+			dParams[sKey] = dQuery[sKey]
+	return dParams
+
+
 class TestEncoding(unittest.TestCase):
 
 	def test_fold_and_reserved(self):
@@ -1464,13 +1454,13 @@ class TestSolver(unittest.TestCase):
 
 	def _solve(self, dQuery, sConv='das2', dSrc=None, lValid=None, sNow=None):
 		dSrc = dSrc if dSrc is not None else _dTestSrc
-		dParams = internalParams(self.fLog, dSrc, sConv, dQuery)
+		dParams = _asHandler(dSrc, sConv, dQuery)
 		dIface = _dTestIface
 		if lValid is not None:
 			dIface = deepcopy(_dTestIface)
 			dIface['interface']['coords']['time']['validRange'] = lValid
 		return solve(self.fLog, self.dConf, 'Examples/Spectra',
-		             dSrc, dIface, dParams, sConv,
+		             dSrc, dIface, dParams,
 		             DasTime(sNow) if sNow else None)
 
 	# Four daily blocks, 26 to 29 September, for the valid range tests
@@ -1570,10 +1560,12 @@ class TestSolver(unittest.TestCase):
 		self.assertEqual(len(lReqs), 2)
 		self.assertEqual(lReqs[0]['source'], 'examples/spectra')
 		self.assertEqual(lReqs[0]['res'], '0.25 s')
-		# everything the cached stages look at, and how the query arrived
-		self.assertEqual(lReqs[0]['params'], {'read.opts':'10khz',
+		# everything the cached stages look at, written out, with nothing
+		# left for the daemon to fill in
+		self.assertEqual(lReqs[0]['keys'], {'read.opts':'10khz',
 			'format.type':'das', 'format.version':'2'})
-		self.assertEqual(lReqs[0]['convention'], 'das2')
+		self.assertNotIn('preset', lReqs[0])
+		self.assertNotIn('convention', lReqs[0])
 
 	def test_no_bin_param_needs_intrinsic(self):
 		sol = self._solve({'start_time':'2026-09-27', 'end_time':'2026-09-28'})
@@ -1611,30 +1603,45 @@ class TestSolver(unittest.TestCase):
 		          'bin.time.max':'600', 'format.version':'3'}
 		dSrc = deepcopy(_dTestSrc)
 		dSrc['parameters']['defaults']['flex']['format.version'] = '3'
-		dParams = internalParams(self.fLog, dSrc, 'flex', dQuery)
+		dParams = _asHandler(dSrc, 'flex', dQuery)
 		sol = solve(self.fLog, self.dConf, 'examples/spectra',
-		            dSrc, _dTestIface, dParams, 'flex')
+		            dSrc, _dTestIface, dParams)
 		self.assertFalse(sol.cacheable)  # no intrinsic set declared yet
 
 		dSrc['cache']['blockSets'].append(
 			{'blocks':['1 hour'], 'res':['intrinsic']})
 		sol = solve(self.fLog, self.dConf, 'examples/spectra',
-		            dSrc, _dTestIface, dParams, 'flex')
+		            dSrc, _dTestIface, dParams)
 		self.assertTrue(sol.cacheable, sol.reason)
 		self.assertEqual(sol.sFmt, 'das3')
 		self.assertEqual(sol.sResLit, 'intrinsic')
 		self.assertTrue(sol.blockPath(sol.lStarts[0]).endswith('.d3b'))
 		self.assertIn('/time/das3/', sol.blockPath(sol.lStarts[0]))
 
-	def test_default_removal(self):
-		# an explicitly-default format.version must not create a new
-		# identity; format.* is excluded, so test with a reader param
+	def test_default_and_typed_share_blocks(self):
+		# A key left out and filled in by a default, and the same value
+		# typed by the client, are one cache set
 		dSrc = deepcopy(_dTestSrc)
 		dSrc['parameters']['defaults']['das2']['read.opts'] = '10khz'
 		solA = self._solve({'start_time':'2026-09-27','end_time':'2026-09-28',
 		                    'resolution':'600', 'params':'10khz'}, dSrc=dSrc)
+		solB = self._solve({'start_time':'2026-09-27','end_time':'2026-09-28',
+		                    'resolution':'600'}, dSrc=dSrc)
 		self.assertTrue(solA.cacheable, solA.reason)
-		self.assertEqual(solA.sNorm, '_noparam')
+		self.assertEqual(solA.sNorm, 'o10khz')
+		self.assertEqual(solA.sSetDir, solB.sSetDir)
+
+	def test_keys_are_fixed_not_read_from_flex_json(self):
+		# What flex.json calls the query parameters is a web matter.  The
+		# range still comes from the fixed keys.
+		dIface = deepcopy(_dTestIface)
+		dProps = dIface['interface']['coords']['time']['props']
+		dProps['min']['set']['param'] = 'begin'
+		dProps['max']['set']['param'] = 'end'
+		lCoords = coordRoles(self.fLog, dIface)
+		self.assertEqual(
+			(lCoords[0]['min'], lCoords[0]['max'], lCoords[0]['res']),
+			('read.time.min', 'read.time.max', 'bin.time.max'))
 
 	def test_path_template(self):
 		sol = self._solve({'start_time':'2026-09-27', 'end_time':'2026-09-28',
@@ -1645,7 +1652,7 @@ class TestSolver(unittest.TestCase):
 	def test_read_pipeline(self):
 		dQuery = {'start_time':'2026-09-27', 'end_time':'2026-09-28',
 		          'resolution':'0.3', 'params':'10khz'}
-		dParams = internalParams(self.fLog, _dTestSrc, 'das2', dQuery)
+		dParams = _asHandler(_dTestSrc, 'das2', dQuery)
 		sol = self._solve(dQuery)
 		self.assertTrue(sol.cacheable, sol.reason)
 		sCmd = readPipeline(self.fLog, self.dConf, sol, dParams)

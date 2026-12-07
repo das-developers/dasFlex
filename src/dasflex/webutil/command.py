@@ -145,8 +145,8 @@ def triggered(fLog, dSrc, dParams):
 	# First check that at least one of the commands does not contain in input
 	# (aka it's a true data source)
 	bHaveSrc = False
-	for dCmd in dCmds:
-		if 'input' not in dCmd:
+	for sCmd in dCmds:
+		if 'input' not in dCmds[sCmd]:
 			bHaveSrc = True
 			break
 
@@ -408,7 +408,7 @@ def substitute(fLog, sFullTplt, dParams):
 		# At this point start of string should be a selector sub pattern
 		i = sRemain.find(']')
 		if i == -1:
-			raise E.ServerError("Param substitution section not closed in '%s'"%sTemplate)
+			raise E.ServerError("Param substitution section not closed in '%s'"%sFullTplt)
 
 		sPtrn = sRemain[:i+1]
 		sRemain = sRemain[i+1:]

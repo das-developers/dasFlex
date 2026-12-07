@@ -23,7 +23,7 @@ who run a server, not a full history; `git log` has the rest.
   is limited only by "not after now".
 
 - `dasflex_workd`, the daemon that builds cache blocks from the work
-  queue.  It starts a number of worker processes (`-n`, or `WORK_PROCESSES`
+  queue.  It starts a number of worker processes (`-w`, or `WORK_PROCESSES`
   in dasflex.conf), waits and retries when redis can not be reached, and on
   SIGTERM gives the request it was working on back to the queue.  This
   replaces running `python -m dasflex.tasks.cachetask`, which is gone.
@@ -47,14 +47,22 @@ who run a server, not a full history; `git log` has the rest.
   `dasflex_import -I` does that flush itself when a source is imported
   again.
 
-- `dasflex_queue push --rebuild` builds the blocks of a range again even
-  if they exist.  For the end of a processing script that has just written
+- `dasflex_queue push -f` builds the blocks of a range again even if
+  they exist.  For the end of a processing script that has just written
   new data: the newest blocks are not rebuilt by themselves as data arrive.
+
+- `dasflex_queue keys SOURCE` lists the keys a source's cache blocks can
+  be built with, its cache levels and its presets.  It asks
+  `dasflex_workd`, which has to be running.
+
+- `dasflex_queue push -t` prints the request and queues nothing.
+
+- Every program takes `-v, --version`.
 
 - DSDF key `exampleFormat_NN`, the output format of example NN, for
   instance `exampleFormat_01 = 'cdf'`.  `Examples/Chirp` has two.
 
-- `dasflex_update -n` (dry run) reports what would change and writes
+- `dasflex_update -t` (test) reports what would change and writes
   nothing.
 
 ### Changed
@@ -70,6 +78,20 @@ who run a server, not a full history; `git log` has the rest.
   a virtual environment in `$ROOT/venv` the old default, `$ROOT/bin`, did
   not contain them.  A `dasflex.conf` made earlier is not changed; add the
   `venv/bin` directory to its `BIN_PATH` by hand if needed.
+
+- **Option letters mean the same thing in every program:** `-c` config
+  file, `-l` console log level, `-t` test and change nothing, `-f` force,
+  `-s` data source, `-v` version.  Options moved in `dasflex_queue`,
+  `dasflex_workd`, `dasflex_import`, `dasflex_mkroot` and
+  `dasflex_das2test`.  See each program's `-h`, and check the scripts and
+  cron lines that call them.
+
+- `dasflex_queue push` takes the source's keys as plain `KEY=VALUE` words
+  after RES, by the names the source's commands use.  The output format
+  keys come from a preset (`-p`, default `flex`; `-p none` for none).
+
+- `dasflex_workd` at its default log level writes a line when a task
+  starts and when it ends.  `-l debug` logs every command as before.
 
 - **`dasflex_cadd` is now `dasflex_import` and `dasflex_cupdate` is now
   `dasflex_update`.**  
@@ -99,9 +121,11 @@ who run a server, not a full history; `git log` has the rest.
 - The trailing `UTC` of a DSDF `validRange` is no longer copied into the
   catalog, which now holds two plain times, or a time and `now`.
 
-- The work queue's contents changed shape (key names, task records).
-  Empty the old queue before upgrading a server that used it; cache files
-  on disk are not affected.
+- The work queue's contents changed shape (key names, task records).  A
+  cache request now carries `keys` and an optional `preset` in place of
+  `params` and `convention`, and one with a member the daemon does not
+  know is refused.  Empty the old queue before upgrading a server that
+  used it; cache files on disk are not affected.
 
 ### Fixed
 
@@ -121,6 +145,12 @@ who run a server, not a full history; `git log` has the rest.
 
 - The server's listings (catalog.json, das2list.txt, nodes.csv) could not
   be updated when a Catalog references a missing sub-node file file.
+
+- `dasflex_das2test -u URL` stopped at once unless a configuration file
+  was given as well.
+
+- Tagged das1 (v1.1) sources: the converter was not given the begin time,
+  and the `#` left in its place cut the rest of the pipeline off.
 
 - CDF downloads failed under mod_wsgi with "Cannot make directory
   '/usr/share/httpd/.das'".  This is fixed by das2C 3.0.10 or 

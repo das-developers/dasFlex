@@ -8,7 +8,6 @@ import ssl
 import urllib
 import urllib.parse
 import urllib.request
-import argparse
 import datetime
 import logging
 import subprocess
@@ -24,6 +23,8 @@ import glob
 from os.path import join as pjoin
 from os.path import basename as bname
 from os.path import dirname as dname
+
+from dasflex import cmdline
 
 das3 = None  # Namespace anchor for das3 module, loaded after sys.path is set
              # via the config file
@@ -69,7 +70,7 @@ def getConf(sConfPath):
 		
 		iEquals = sLine.find('=')
 		if iEquals < 1 or iEquals > len(sLine) - 2:
-			preLoadError("Error in %s line %d"%(sConfPath, nLine))
+			perr("Error in %s line %d"%(sConfPath, nLine))
 			fIn.close()
 			return None
 		
@@ -634,89 +635,165 @@ def workDir(dConf, sDas2Srv):
 	return sVerDir
 
 ##############################################################################
-def main():
+# Which data sources to check
+
+class SourceFilter(object):
+	"""The -i, --include and -e, --exclude options.
+
+	Each option value is FIELD:TEXT.  FIELD is "source" for the ID of the
+	data source, or the name of a property in its das2 description
+	(techContact, exampleRange, ...); "tech" is short for techContact.
+	TEXT may be a comma separated list.  A source's field matches if it
+	contains one of the texts, upper and lower case taken as the same.
+
+	  - With includes, a source is checked only if every FIELD named has a
+	    match (one field: any of its texts will do).
+	  - A source with any exclude match is not checked, included or not.
+
+	The ID is known before a source's description is fetched, so the
+	"source" field is asked about first, with idPasses(), and saves the
+	fetch for the sources it drops.
+	"""
+
+	ID = 'source'
+	g_dAlias = {'tech': 'techContact'}
+
+	def __init__(self, lInclude, lExclude):
+		"""
+		:param lInclude: the values of every -i option, may be None
+		:raises: ValueError saying what is wrong with a value
+		"""
+		self.dIn = self._parse(lInclude, '-i')
+		self.dEx = self._parse(lExclude, '-e')
+		self.setSeen = set()   # property fields some source did have
+
+	def _parse(self, lValues, sOpt):
+		dOut = {}
+		for sValue in (lValues or []):
+			if ':' not in sValue:
+				raise ValueError("%s %s does not say which field to look in, "
+					"write it as FIELD:TEXT, %s tech:%s for example"%(
+					sOpt, sValue, sOpt, sValue))
+			(sField, sText) = sValue.split(':', 1)   # TEXT may hold a ':'
+			sField = sField.strip()
+			sField = self.g_dAlias.get(sField.lower(), sField)
+			if sField.lower() == self.ID:
+				sField = self.ID
+			lText = [s.strip().lower() for s in sText.split(',') if s.strip()]
+			if (not sField.replace('_','').isalnum()) or (len(lText) == 0):
+				raise ValueError("%s %s is not FIELD:TEXT"%(sOpt, sValue))
+			dOut.setdefault(sField, []).extend(lText)
+		return dOut
+
+	def active(self):
+		return (len(self.dIn) + len(self.dEx)) > 0
+
+	@staticmethod
+	def _hit(lText, sValue):
+		if sValue is None:
+			return False
+		sValue = sValue.lower()
+		return any(s in sValue for s in lText)
+
+	def idPasses(self, sId):
+		"""Go by the source ID alone.  False: skip the source."""
+		if (self.ID in self.dEx) and self._hit(self.dEx[self.ID], sId):
+			return False
+		if (self.ID in self.dIn) and not self._hit(self.dIn[self.ID], sId):
+			return False
+		return True
+
+	def propsPass(self, fGet):
+		"""Go by the properties of the source's description.
+
+		:param fGet: called with a property name, returns its value or
+		   None if the description has no such property.
+		"""
+		bPass = True
+		# Every field is looked up, also after the answer is known, so
+		# that a field no source has can be told from one this source lacks
+		for (dSet, bInclude) in ((self.dEx, False), (self.dIn, True)):
+			for sField in dSet:
+				if sField == self.ID:
+					continue
+				sValue = fGet(sField)
+				if sValue is not None:
+					self.setSeen.add(sField)
+				if self._hit(dSet[sField], sValue) != bInclude:
+					bPass = False
+		return bPass
+
+	def unseen(self):
+		"""Property fields that were asked about and that no source had.
+		Most likely misspelled."""
+		setAsked = (set(self.dIn) | set(self.dEx)) - set([self.ID])
+		return sorted(setAsked - self.setSeen)
+
+	def lines(self):
+		"""The filter written out, for the log."""
+		lOut = []
+		for (sWhat, dSet) in (('include', self.dIn), ('exclude', self.dEx)):
+			for sField in sorted(dSet):
+				lOut.append("%s %s: %s"%(sWhat, sField, ', '.join(dSet[sField])))
+		return lOut
+
+
+##############################################################################
+def main(lArgs=None):
 	
 	global das3 # To be replaced with the loaded module
 
-	psr = argparse.ArgumentParser(
-		usage="dasflex_das2test [options] [-U URL|-C FILE]",
-		prog="dasflex_das2test",
-		description="""
-Checks all data sources on a das2 compatable server to determine if data from
-the example range can be plotted.  Returns non-zero if one or more data sources
-cannot plot. This script does not test newer catalog based definitions, only
-legacy das2 reponses.
-""")
+	psr = cmdline.parser("dasflex_das2test",
+		"Checks all data sources on a das2 compatable server to determine "
+		"if data from the example range can be plotted.  Returns non-zero "
+		"if one or more data sources cannot plot.  This program does not "
+		"test newer catalog based definitions, only legacy das2 reponses.  "
+		"The technical contact of a source that fails is sent mail.",
+		"Example: dasflex_das2test -t -c /var/www/dasflex/etc/dasflex.conf "
+		"-i source:juno/wav -e tech:chris"
+	)
+	psr.usage = "dasflex_das2test [options] (-c FILE | -u URL)"
 
 	psr.add_argument(
-		'-D', '--no-data-src', dest="sExSource", metavar="STR1,STR2,STR3",
-		default=None, help="The opposite of -d. Identifies source IDs "+\
-		"that should *not* be checked.  If the exclude and include lists overlap, "+\
-		"exclude wins."
+		'-c', '--config', dest="sConfig", metavar="FILE", default=None,
+		help="Check sources for the server defined by this dasflex.conf FILE."
 	)
 	psr.add_argument(
-		'-e', '--log-stderr', dest="bLogStdErr", action="store_true", default=False,
-		help="Don't output to the server log area, instead send all processing "+\
-		"status messages to stderr.  Use this when checking a remote server via '-U'."
+		'-u', '--url', dest="sServer", metavar="URL", default=None,
+		help="Read and check data for the server at URL instead of the one "+\
+		"defined by a configuration file.  Without -c, also give --from and "+\
+		"-w, or -t."
+	)
+	cmdline.addLevel(psr, 'warning', dest="sLevel")
+	psr.add_argument(
+		'-t', '--test', dest="bListOnly", action="store_true", default=False,
+		help="Just list the sources that would have been checked, but don't "+\
+		"actually download data.  Nothing is written or mailed, and the log "+\
+		"goes to stderr."
 	)
 	psr.add_argument(
-		'-M', '--no-mail', dest="bSendMail", action="store_false", default=True,
-		help="Don't actually send any mail regardless of the destination, just write "+\
-		"the messages to disk in *.msg files."
-	)					
-	psr.add_argument(
-		'-N', '--no-op', dest="bListOnly", action="store_true", default=False, 
-		help="Just list the sources that would have been checked, but don't actually "+\
-		"download data"
-	)               
-	psr.add_argument(
-		'-R', '--to-sender', dest="bTest", action="store_true",
-		help="Test the test.  Sends all messages that would have generated to the "+\
-		"senders email address instead of the tech contact."
+		'-i', '--include', dest="lInclude", metavar="FIELD:TEXT",
+		action="append", default=None,
+		help="Only check data sources whose FIELD contains TEXT, upper and "+\
+		"lower case taken as the same.  FIELD is 'source' for the source ID, "+\
+		"'tech' for the technical contact, or any property of the source's "+\
+		"das2 description.  TEXT may be a comma separated list and the option "+\
+		"may be given more than once: a source has to match one TEXT for "+\
+		"every FIELD named.  For example '-i source:juno/wav,juno/fgm "+\
+		"-i tech:chris' checks the Juno Waves and magnetometer sources that "+\
+		"chris looks after."
 	)
 	psr.add_argument(
-		'-T', '--not-tech', dest="sExContact", metavar="STR1,STR2,STR3",
-		default=None, help="The opposite of -t. Identifies contacts "+\
-		"who's sources should *not* be checked.  If the exclude and include lists "+\
-		"overlap, exclude wins."
+		'-e', '--exclude', dest="lExclude", metavar="FIELD:TEXT",
+		action="append", default=None,
+		help="Do not check data sources whose FIELD contains TEXT.  Written "+\
+		"the same way as -i.  A source that is both included and excluded "+\
+		"is not checked."
 	)
 	psr.add_argument(
-		'-f', '--from', dest="sFrom", metavar="EMAIL", default=None,  
-		help="Send email from this address instead of CONTACT_EMAIL in the config file." +\
-		" This is needed when contacting a remote server without using a local config."
-	)
-	psr.add_argument(
-		'-m', '--mail-dest', dest="sSmtpSrv", metavar="HOST", default="localhost",
-		help="By default messages are sent via SMTP to localhost, which is typically "+\
-		"configured to forward them on.  Use this option to contact a specific SMTP "+\
-		"server instead."
-	)
-
-	psr.add_argument(
-		'-l', "--log-level", dest="sLevel", metavar="LOG_LEVEL", 
-		action="store", default="warning", help="Logging level one of [critical, "+\
-		"error, warning, info, debug].  The default is warning, ONLY set the level "+\
-		"lower than this for testing, not production." 
-	)
-																			               
-	psr.add_argument(
-		'-n', '--num-srcs', dest="nCheck", metavar="INTEGER", default=-1, type=int,
-		help="Limit the number of sources checked to INTEGER.  By default all "+\
-		"sources are checked"
-	)
-	psr.add_argument(
-		'-s','--filter-src', dest="sInSource", metavar="STR1,STR2,STR3", default=None,
-		help="A comma separated list of strings.  The data source ID "+\
-		"must contain one of these string or the source is skipped.  For example "+\
-		"'Juno/WAV,Juno/FGM' will test only the magnetometer and Waves instrument "+\
-		"sources."
-	)
-	psr.add_argument(
-		'-t','--filter-tech', dest="sInContact", metavar="STR1,STR2,STR3", default=None,
-		help="A comma separated list of strings.  The tech contact "+\
-		"string must contain at least one of these strings or the data source is "+\
-		"skipped. For example using 'chris,matt' will only check data sources"+\
-		"where the string chris or matt is present it the techContact field."
+		'-n', '--num', dest="nCheck", metavar="N", default=-1, type=int,
+		help="Limit the number of sources checked to N.  By default all "+\
+		"sources are checked."
 	)
 	psr.add_argument(
 		'-w', '--work-dir', dest="sWorkDir", metavar="DIR",
@@ -724,25 +801,52 @@ legacy das2 reponses.
 		"the given DIRectory instead.  Will be created if does not exist."
 	)
 	psr.add_argument(
-		'-U', '--server-url', dest="sServer", metavar="URL", default=None,
-		help="Read and check data for a remote server instead of the one defined"+\
-		"by a configuration file."
+		'--log-stderr', dest="bLogStdErr", action="store_true", default=False,
+		help="Don't output to the server log area, instead send all processing "+\
+		"status messages to stderr.  Use this when checking a remote server via '-u'."
 	)
 	psr.add_argument(
-		'-C', '--config', dest="sConfig", metavar="FILE",
-		default=None, help="Check sources for the server defined by this config FILE"
+		'--no-mail', dest="bSendMail", action="store_false", default=True,
+		help="Don't actually send any mail regardless of the destination, just write "+\
+		"the messages to disk in *.msg files."
 	)
 	psr.add_argument(
-		'-A','--autoplot', dest="sAutoplot", metavar="EXEC", default=None,
+		'--to-sender', dest="bToSender", action="store_true",
+		help="Test the test.  Sends all messages that would have generated to the "+\
+		"senders email address instead of the tech contact."
+	)
+	psr.add_argument(
+		'--from', dest="sFrom", metavar="EMAIL", default=None,
+		help="Send email from this address instead of CONTACT_EMAIL in the config file." +\
+		" This is needed when contacting a remote server without using a local config."
+	)
+	psr.add_argument(
+		'--mail-dest', dest="sSmtpSrv", metavar="HOST", default="localhost",
+		help="By default messages are sent via SMTP to localhost, which is typically "+\
+		"configured to forward them on.  Use this option to contact a specific SMTP "+\
+		"server instead."
+	)
+	psr.add_argument(
+		'--autoplot', dest="sAutoplot", metavar="EXEC", default=None,
 		action="store", help="Attempt to plot data using this autoplot "+\
 		"EXECutabale.  By default data are loaded but not plotted."
 	)
 	psr.add_argument(
-		'-i', '--ignore-cert', dest="bIgnoreCert", action="store_true", default=False,
-		help="Ignore HTTPS certificate errors.  Normally these should receive attention"
+		'--ignore-cert', dest="bIgnoreCert", action="store_true", default=False,
+		help="Ignore HTTPS certificate errors.  Normally these should receive attention."
 	)
-	
-	opts = psr.parse_args()
+
+	opts = psr.parse_args(lArgs)
+
+	try:
+		filt = SourceFilter(opts.lInclude, opts.lExclude)
+	except ValueError as e:
+		perr(str(e))
+		return 13
+
+	if (not opts.sConfig) and (not opts.sServer):
+		perr("Give the server to check, with -c FILE or -u URL.  Use -h for help.")
+		return 13
 
 	# Get the server definition (maybe)
 	dConf = {}
@@ -755,31 +859,42 @@ legacy das2 reponses.
 	if opts.sServer:
 		sDas2Srv = opts.sServer
 	else:
+		if 'SERVER_URL' not in dConf:
+			perr("SERVER_URL is not set in %s"%opts.sConfig)
+			return 20
 		sDas2Srv = dConf['SERVER_URL']
 		if sDas2Srv.find('//') < 4:
 			perr("Use full URLs for SERVER_URL in %s, "%opts.sConfig +\
 				"or provide the server URL via the command line.")
 			return 20
 
-	if opts.sWorkDir:
-		sWorkDir = opts.sWorkDir
-		if not os.path.isdir(sWorkDir):
-			os.makedirs(sWorkDir)
-	else:
-		sWorkDir = workDir(dConf, sDas2Srv)
-
-	os.chdir(sWorkDir)
-
-	if opts.bLogStdErr:
+	if opts.bListOnly:
+		# A test changes nothing: no work directory, no log file
 		log = setupLogging(opts.sLevel)
 	else:
-		log = setupLogging(opts.sLevel, pjoin(sWorkDir, 'd2check.log'))
-		
+		if opts.sWorkDir:
+			sWorkDir = opts.sWorkDir
+			if not os.path.isdir(sWorkDir):
+				os.makedirs(sWorkDir)
+		elif 'LOG_PATH' in dConf:
+			sWorkDir = workDir(dConf, sDas2Srv)
+		else:
+			perr("There is no configuration file to take the log directory "
+			     "from, give a work directory with -w")
+			return 13
+
+		os.chdir(sWorkDir)
+
+		if opts.bLogStdErr:
+			log = setupLogging(opts.sLevel)
+		else:
+			log = setupLogging(opts.sLevel, pjoin(sWorkDir, 'd2check.log'))
+
 	# Set the system path, if I have a config file
-	if not opts.sConfig:
+	if opts.sConfig:
 		if not setModulePath(dConf):
 			return 18
-		
+
 	try:
 		das3 = __import__('das3', globals(), locals(), [], 0)
 	except ImportError as e:
@@ -790,28 +905,19 @@ legacy das2 reponses.
 	# Get other key parameters from config
 	if opts.sFrom:
 		sFrom = opts.sFrom
-	else:
+	elif 'CONTACT_EMAIL' in dConf:
 		sFrom = dConf['CONTACT_EMAIL']
+	elif opts.bListOnly:
+		sFrom = None     # nothing is mailed in a test
+	else:
+		perr("There is no CONTACT_EMAIL from a configuration file, give the "
+		     "address to send mail from with --from")
+		return 13
 
 	if opts.sAutoplot and (not os.path.isfile(opts.sAutoplot)):
 		log.error("Can't find autoplot at %s"%opts.sAutoplot)
 		return 99
 			
-	# Setup the exclude and include lists for contacts and sources
-	opts.lInContacts = None
-	if opts.sInContact: 
-		opts.lInContacts = [s.strip().lower() for s in opts.sInContact.split(',')]
-	opts.lExContacts = None
-	if opts.sExContact: 
-		opts.lExContacts = [s.strip().lower() for s in opts.sExContact.split(',')]
-	
-	opts.lInSources = None
-	if opts.sInSource:
-		opts.lInSources = [s.strip() for s in opts.sInSource.split(',')]
-	opts.lExSources = None
-	if opts.sExSource:
-		opts.lExSources = [s.strip() for s in opts.sExSource.split(',')]
-		
 	nTestedDsdfs = 0
 	nErrorDsdfs = 0
 
@@ -853,24 +959,11 @@ legacy das2 reponses.
 			continue
 		
 		
-		# Match against include/exclude data source IDs
-		if opts.lExSources:
-			bSkip = False
-			for sFrag in opts.lExSources:
-				if sDataSource.find(sFrag) >= 0:
-					bSkip = True
-					break
-			if bSkip: continue
-		
-		if opts.lInSources:
-			bSkip = True
-			for sFrag in opts.lInSources:
-				if sDataSource.find(sFrag) >= 0:
-					bSkip = False
-					break
-			if bSkip: continue
-		
-            		
+		# By its ID first, that saves fetching the description of a
+		# source that is not wanted
+		if not filt.idPasses(sDataSource):
+			continue
+
 		if len(lTmp) > 1:
 			sDescription = '|'.join(lTmp[1:])
 	
@@ -890,23 +983,10 @@ legacy das2 reponses.
 			continue
 		sDsdfContact = sDsdfContact.strip('" \t')
 		
-		# match against include/exclude contacts
-		if opts.lExContacts:
-			bSkip = False
-			for sFrag in opts.lExContacts:
-				if sDsdfContact.lower().find(sFrag) >= 0:
-					bSkip = True
-					break
-			if bSkip: continue
-		
-		if opts.lInContacts:
-			bSkip = True
-			for sFrag in opts.lInContacts:
-				if sDsdfContact.lower().find(sFrag) >= 0:
-					bSkip = False
-					break
-			if bSkip: continue
-		
+		# Then by the properties of its description
+		if not filt.propsPass(pkt.getProperty):
+			continue
+
 		if sDsdfContact.find(',') != -1:
 			sTmp = 'are'
 		else:
@@ -960,19 +1040,34 @@ legacy das2 reponses.
 			nSysError = 13
 			nErrorDsdfs += 1
 	
-	if (opts.lExContacts or opts.lInContacts or opts.lInSources or opts.lExSources) \
-	   and (nTestedDsdfs == 0):
+	# A field that no source has is more likely a slip of the keyboard than
+	# a wish, and would quietly check nothing (-i) or everything (-e)
+	lUnseen = filt.unseen()
+	if lUnseen:
+		for sField in lUnseen:
+			sMsg = ("No data source on %s has a '%s' in its description, "
+			        "check the spelling of the -i and -e fields"%(sDas2Srv, sField))
+			log.error(sMsg)
+			# also for the person at the terminal, if the log is a file
+			if not (opts.bListOnly or opts.bLogStdErr):
+				perr(sMsg)
+		return 15
+
+	if opts.bListOnly:
+		print("Test only: %d source(s) would be checked, nothing was read "
+		      "or mailed"%nTestedDsdfs)
+		return 0
+
+	if filt.active() and (nTestedDsdfs == 0):
 		log.info("No data sources matched the filter criteria:")
-		if opts.lExContacts: log.info("   exclude contacts %s"%opts.lExContacts)
-		if opts.lInContacts: log.info("   include only contacts %s"%opts.lInContacts)
-		if opts.lExSources: log.info("   exclude source IDs %s"%opts.lExSources)
-		if opts.lInSources: log.info("   include only sources IDs %s"%opts.lInSources)
-		
+		for sLine in filt.lines():
+			log.info("   %s"%sLine)
+
 		return nSysError  # which is ususally 0
-			
+
 	# Handle sending emails:	
 	nMsgs = sendMessages(
-		log, opts.sSmtpSrv, sFrom, dMessages, opts.bTest, opts.bSendMail
+		log, opts.sSmtpSrv, sFrom, dMessages, opts.bToSender, opts.bSendMail
 	)
 		
 	if nErrorDsdfs != 0:
@@ -982,6 +1077,66 @@ legacy das2 reponses.
 		print("%d sources OK"%nTestedDsdfs)
 		return nSysError
 		
+##############################################################################
+# Unit tests:
+#
+#	PYTHONPATH=src test_srv/bin/python -m unittest dasflex.scripts.das2test
+#
+# Only the source filter.  The rest of the program reads a live server and
+# mails people.
+
+import unittest
+
+class TestSourceFilter(unittest.TestCase):
+
+	def _props(self, **d):
+		return lambda sName: d.get(sName)
+
+	def test_source_id(self):
+		f = SourceFilter(['source:Juno/WAV,juno/fgm'], ['Source:survey'])
+		self.assertTrue(f.idPasses('Juno/FGM/Payload'))
+		self.assertTrue(f.idPasses('juno/wav/burst'))
+		self.assertFalse(f.idPasses('Juno/WAV/Survey'))      # exclude wins
+		self.assertFalse(f.idPasses('Cassini/RPWS/Survey'))
+		self.assertEqual(f.unseen(), [])
+
+	def test_or_within_a_field_and_across_fields(self):
+		f = SourceFilter(['tech:chris,matt', 'tech:larry', 'validRange:2016'], None)
+		self.assertTrue(f.propsPass(self._props(
+			techContact='Larry G <lg@x.edu>', validRange='2016-07-01 to now')))
+		self.assertFalse(f.propsPass(self._props(
+			techContact='Larry G <lg@x.edu>', validRange='2001 to 2004')))
+		self.assertFalse(f.propsPass(self._props(techContact='Joe')))
+
+	def test_exclude(self):
+		f = SourceFilter(None, ['tech:chris'])
+		self.assertFalse(f.propsPass(self._props(techContact='Chris P')))
+		self.assertTrue(f.propsPass(self._props(techContact='Matt')))
+		self.assertTrue(f.propsPass(self._props()))   # no contact, no match
+
+	def test_text_may_hold_a_colon(self):
+		f = SourceFilter(['exampleRange:T12:00'], None)
+		self.assertTrue(f.propsPass(self._props(exampleRange='2020-01-01T12:00 to x')))
+
+	def test_field_no_source_has(self):
+		f = SourceFilter(['teck:chris'], ['tech:matt'])
+		f.propsPass(self._props(techContact='Chris'))
+		self.assertEqual(f.unseen(), ['teck'])
+
+	def test_value_without_a_field(self):
+		with self.assertRaises(ValueError) as ctx:
+			SourceFilter(['chris'], None)
+		self.assertIn('FIELD:TEXT', str(ctx.exception))
+		self.assertRaises(ValueError, SourceFilter, None, ['tech:'])
+		self.assertRaises(ValueError, SourceFilter, None, [':chris'])
+
+	def test_no_filter(self):
+		f = SourceFilter(None, None)
+		self.assertFalse(f.active())
+		self.assertTrue(f.idPasses('a/b'))
+		self.assertTrue(f.propsPass(self._props()))
+
+
 ##############################################################################
 if __name__ == "__main__":
 	sys.exit( main() )

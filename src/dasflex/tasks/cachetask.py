@@ -1,8 +1,8 @@
 """The cache task: build the cache block files one request asks for.
 
 A "cache" request names a data source, a time range, a resolution and the
-query parameters (the form is described in tasks/queue.py).  This module
-turns one such request into block files on disk.
+data source keys to build with (the form is described in tasks/queue.py).
+This module turns one such request into block files on disk.
 
 What it knows: data sources, reader pipelines and block files.  What it
 does not know: where requests come from, or that redis exists.  Progress
@@ -51,7 +51,7 @@ from os.path import join as pjoin
 
 from dasflex import conf
 from dasflex import errors as E
-from dasflex.tasks.queue import parseUtc
+from dasflex.tasks.queue import parseUtc, rangeKeyTrouble
 from dasflex.webutil import cache as C
 from dasflex.webutil import command
 
@@ -87,6 +87,80 @@ def loadSource(fLog, dConf, sLocalId):
 			raise E.ServerError("Can't read %s: %s"%(sPath, str(e)))
 	fLog.write("   INFO: Loaded %s/{internal,flex}.json"%sDir)
 	return (lOut[0], lOut[1])
+
+
+def presetNames(dSrc):
+	"""The names of the blocks of ready made key values a source has."""
+	return sorted(dSrc.get('parameters', {}).get('defaults', {}))
+
+
+def _presetKeys(dSrc, sLid, sPreset):
+	"""The key values of one preset of a source, as a new dictionary.
+
+	:param sPreset: the name, or None for an empty start.
+	:raises: QueryError for a name the source does not have.  A build is
+	   not started on a guess at what was meant.
+	"""
+	if not sPreset:
+		return {}
+	dBlocks = dSrc.get('parameters', {}).get('defaults', {})
+	if sPreset not in dBlocks:
+		lHave = presetNames(dSrc)
+		raise E.QueryError("Source '%s' has no preset '%s', %s"%(
+			sLid, sPreset,
+			('it has: %s'%', '.join(lHave)) if lHave else 'it has none'))
+	return dict(dBlocks[sPreset])
+
+
+def _condition(dTrig):
+	"""One activation condition of a command, written for a person."""
+	if 'value' not in dTrig:
+		return dTrig['key']
+	sCmp = dTrig.get('compare', 'eq')
+	if sCmp == 'eq':
+		return '%s=%s'%(dTrig['key'], dTrig['value'])
+	return '%s (%s %s)'%(dTrig['key'], sCmp, dTrig['value'])
+
+
+def _readerTrouble(dSrc, sLid, dParams, lCoords):
+	"""Say what is missing if the keys select none of a source's readers.
+
+	A source may have more than one reader, a das2 and a das3 one for
+	example, and the keys decide between them.  A web query gets those
+	keys from the defaults of its query convention.  A request typed by
+	hand that names no preset has to give them, and the general "did not
+	cause any data sources to run" does not tell an admin which.
+
+	:returns: a line of text, or None if a reader is selected (or the
+	   source has no commands at all, which is reported elsewhere).
+	"""
+	class _Quiet(object):
+		def write(self, sMsg): pass
+
+	dCmds = dSrc.get('commands', {})
+	lReaders = [s for s in dCmds if 'input' not in dCmds[s]]
+	if len(lReaders) == 0:
+		return None
+	for sCmd in lReaders:
+		if command.cmdTriggered(_Quiet(), sCmd, dCmds[sCmd], dParams):
+			return None
+
+	# The range keys are set already, leave them out of the advice
+	setRange = set()
+	for dCoord in lCoords:
+		setRange.update(dCoord[s] for s in ('min','max','res') if dCoord[s])
+
+	lWays = []
+	for sCmd in lReaders:
+		lCond = [_condition(d) for d in dCmds[sCmd].get('activation', [])
+		         if ('key' in d) and (d['key'] not in setRange)]
+		if lCond and (' '.join(lCond) not in lWays):
+			lWays.append(' '.join(lCond))
+
+	lHave = presetNames(dSrc)
+	return ("The keys given select no reader of '%s'.  Add %s, or name a "
+	        "preset that holds them%s"%(sLid, ', or '.join(lWays),
+	        (' (this source has: %s)'%', '.join(lHave)) if lHave else ''))
 
 
 class _NoReport(object):
@@ -146,7 +220,7 @@ class Task(object):
 		"""Work out where this request's blocks go and how to make them.
 
 		:returns: (sol, dParams, rOlder).  sol is the cache solver's answer,
-		   dParams the query parameters in the server's own names, rOlder
+		   dParams the keys the source is run with, rOlder
 		   the ifOlderThan time in seconds since 1970 or None.
 		:raises: DasError subtypes if the request can not be carried out.
 		"""
@@ -154,9 +228,6 @@ class Task(object):
 
 		sLid = dReq['source']
 		(dSrc, dIface) = loadSource(fLog, dConf, sLid)
-		sConv = dReq.get('convention', 'flex')
-
-		dParams = C.internalParams(fLog, dSrc, sConv, dict(dReq.get('params', {})))
 
 		lCoords = C.coordRoles(fLog, dIface)
 		if len(lCoords) != 1:
@@ -164,10 +235,24 @@ class Task(object):
 			                  "are not implemented")
 		dCoord = lCoords[0]
 
+		# The keys to build with: a preset if one is named, the request's
+		# own keys laid over it.  These are the source's internal names.
+		# Nothing is translated and no default is added here, that is the
+		# web handler's work for a web query and nobody's for a request.
+		dParams = _presetKeys(dSrc, sLid, dReq.get('preset'))
+		dGiven = dReq.get('keys', {})
+		for sKey in dGiven:
+			sWhy = rangeKeyTrouble(sKey, [d['name'] for d in lCoords])
+			if sWhy:
+				raise E.QueryError(sWhy)
+			dParams[sKey] = dGiven[sKey]
+
 		# The request names a cache level by its resolution.  Set the
-		# source's own resolution parameter to match, so that the pipeline
-		# gets the right argument for its averaging stage, or no averaging
-		# stage at all for full resolution blocks.
+		# source's resolution key to match, so that the pipeline gets the
+		# right argument for its averaging stage, or no averaging stage at
+		# all for full resolution blocks.  The names of the range and
+		# resolution keys are fixed (dasflex/keys.py), C.coordRoles() hands
+		# them out.
 		dCache = dSrc.get('cache', {})
 		lSets = C.blockSets(fLog, dCache, lCoords)
 		dSet = C.blockSetByRes(fLog, lSets, lCoords, dReq['res'])
@@ -175,17 +260,16 @@ class Task(object):
 			raise E.QueryError("Source '%s' has no cache level with "
 			                   "resolution '%s'"%(sLid, dReq['res']))
 
-		sResParam = dCoord['res']
+		sResKey = dCoord['res']
 		sSetRes = str(dSet['res'][0])
 		if sSetRes.strip().lower() == 'intrinsic':
-			if sResParam and sResParam in dParams:
-				del dParams[sResParam]
+			dParams.pop(sResKey, None)
 		else:
-			if not sResParam:
-				raise E.QueryError("Source '%s' has no resolution parameter "
+			if not sResKey:
+				raise E.QueryError("Source '%s' has no settable resolution "
 				                   "but the cache level is '%s'"%(sLid, sSetRes))
 			rSec = C.durToSec(sSetRes)
-			dParams[sResParam] = '%d'%int(rSec) if rSec == int(rSec) else repr(rSec)
+			dParams[sResKey] = '%d'%int(rSec) if rSec == int(rSec) else repr(rSec)
 
 		sCoord = dCoord['name']
 		dRanges = dReq['ranges']
@@ -195,13 +279,17 @@ class Task(object):
 		dParams[dCoord['min']] = str(dRanges[sCoord][0])
 		dParams[dCoord['max']] = str(dRanges[sCoord][1])
 
-		sol = C.solve(fLog, dConf, sLid, dSrc, dIface, dParams, sConv)
+		sWhy = _readerTrouble(dSrc, sLid, dParams, lCoords)
+		if sWhy:
+			raise E.QueryError(sWhy)
+
+		sol = C.solve(fLog, dConf, sLid, dSrc, dIface, dParams)
 		if not sol.cacheable:
 			raise E.QueryError("Request is not cacheable: %s"%sol.reason)
 		if not C.sameRes(str(sol.dBlockSet['res'][0]), dReq['res']):
 			raise E.ServerError(
 				"The request asks for resolution '%s' but for these "
-				"parameters the source's cache settings give '%s'"%(
+				"keys the source's cache settings give '%s'"%(
 				dReq['res'], sol.dBlockSet['res'][0]))
 
 		rOlder = None
@@ -276,9 +364,13 @@ class Task(object):
 				nRet = self.proc.returncode
 				self.proc = None
 
+			# What the pipeline wrote to standard error.  If it failed
+			# this is the reason, and is logged as one; if not it is only
+			# the chatter many readers make.
+			sTag = '(block)' if nRet == 0 else 'ERROR: (block)'
 			for sLine in xErr.decode('utf-8', 'replace').split('\n'):
 				if sLine.strip():
-					fLog.write("   (block) %s"%sLine.rstrip())
+					fLog.write("   %s %s"%(sTag, sLine.rstrip()))
 
 			if self.bStop:
 				raise E.CancelOp("Stopped while building block %s"%str(dtBeg)[:19])
@@ -336,7 +428,8 @@ class Task(object):
 				"%d block(s) outside the valid range of the source, or after "
 				"now, were not built"%sol.nOutside)
 
-		self.fLog.write("   INFO: %d built, %d skipped, %d failed of %d blocks"%(
+		# Not tagged INFO: so that it shows at the daemon's usual log level
+		self.fLog.write("   %d built, %d skipped, %d failed of %d blocks"%(
 			nDone, nSkip, nFail, nTotal))
 		return {
 			'source': sol.sSource, 'res': self.dReq['res'],
@@ -416,8 +509,8 @@ def _mkReq(**dOver):
 	dReq = {
 		'type':'cache', 'source':'test/echosrc',
 		'ranges': {'time': ['2026-09-27T00:00:00', '2026-09-29T00:00:00']},
-		'res':'600 s', 'params': {'read.opts':'OptA'},
-		'convention':'flex',
+		'res':'600 s', 'keys': {'read.opts':'OptA'},
+		'preset':'flex',
 	}
 	dReq.update(dOver)
 	return dReq
@@ -524,7 +617,7 @@ class TestCacheTask(unittest.TestCase):
 		              'internal.json')
 		with open(sPath, 'w') as f:
 			json.dump(dSrcBad, f)
-		dReq = _mkReq(params={})
+		dReq = _mkReq(keys={})
 		dSum = runRequest(self.fLog, self.dConf, dReq)
 		self.assertEqual(dSum['blocksFailed'], 2)
 		self.assertEqual(dSum['blocksDone'], 0)
@@ -532,6 +625,81 @@ class TestCacheTask(unittest.TestCase):
 		for sDirPath, _, lFiles in os.walk(self.dConf['CACHE_ROOT']):
 			self.assertEqual([s for s in lFiles], [],
 				"unexpected files under %s"%sDirPath)
+
+	def _twoReaders(self):
+		"""Give the test source a das2 and a das3 reader, told apart by
+		the output format keys, as an imported source has them."""
+		dSrc = json.loads(json.dumps(_dTaskSrc))
+		dRdr = dSrc['commands']['reader']
+		dRdr['activation'] += [{'key':'format.type','value':'das'},
+		                       {'key':'format.version','value':'2'}]
+		dRdr3 = json.loads(json.dumps(dRdr))
+		dRdr3['template'] = dRdr3['template'].replace('RAW', 'RAW3')
+		dRdr3['output']['version'] = '3'
+		dRdr3['activation'][-1]['value'] = '3'
+		dSrc['commands']['reader3'] = dRdr3
+		dSrc['parameters']['defaults']['three'] = {
+			'format.type':'das', 'format.version':'3'}
+		dSrc['cache']['blockSets'].append(
+			{'blocks':['1 day'], 'res':['intrinsic']})
+		del dSrc['cache']['blockSets'][1]
+		sPath = pjoin(self.dConf['DATASRC_ROOT'], 'root', 'test', 'echosrc',
+		              'internal.json')
+		with open(sPath, 'w') as f:
+			json.dump(dSrc, f)
+
+	def _blocks(self, sFmt, sExt):
+		return sorted(glob.glob(pjoin(self.dConf['CACHE_ROOT'], 'data', 'test',
+			'echosrc', 'time', sFmt, 'oopta', '2026', '09', '*.' + sExt)))
+
+	def test_preset_picks_the_reader(self):
+		self._twoReaders()
+		runRequest(self.fLog, self.dConf, _mkReq(preset='three', res='intrinsic'))
+		self.assertEqual(len(self._blocks('das3', 'd3b')), 2, self.fLog.text())
+		self.assertEqual(self._blocks('das2', 'd2s'), [])
+
+	def test_keys_alone_do_the_same(self):
+		# What the web server sends: every key written out, no preset
+		self._twoReaders()
+		dReq = _mkReq(res='intrinsic', keys={'read.opts':'OptA',
+			'format.type':'das', 'format.version':'3'})
+		del dReq['preset']
+		runRequest(self.fLog, self.dConf, dReq)
+		self.assertEqual(len(self._blocks('das3', 'd3b')), 2, self.fLog.text())
+
+	def test_a_key_wins_over_the_preset(self):
+		self._twoReaders()
+		runRequest(self.fLog, self.dConf, _mkReq(res='intrinsic',
+			keys={'read.opts':'OptA', 'format.version':'3'}))
+		self.assertEqual(len(self._blocks('das3', 'd3b')), 2, self.fLog.text())
+
+	def test_unknown_preset_lists_the_ones_there_are(self):
+		self._twoReaders()
+		with self.assertRaises(E.QueryError) as ctx:
+			runRequest(self.fLog, self.dConf, _mkReq(preset='flux'))
+		self.assertIn("'flux'", str(ctx.exception))
+		self.assertIn('flex, three', str(ctx.exception))
+
+	def test_no_reader_selected_says_what_to_add(self):
+		self._twoReaders()
+		dReq = _mkReq(res='intrinsic')
+		del dReq['preset']
+		with self.assertRaises(E.QueryError) as ctx:
+			runRequest(self.fLog, self.dConf, dReq)
+		sMsg = str(ctx.exception)
+		self.assertIn('format.type=das format.version=2', sMsg)
+		self.assertIn('format.type=das format.version=3', sMsg)
+		self.assertIn('flex, three', sMsg)
+		self.assertNotIn('read.time.min', sMsg)
+		self.assertFalse(os.path.isdir(pjoin(self.dConf['CACHE_ROOT'], 'data')))
+
+	def test_range_given_as_a_key_is_refused(self):
+		# The queue refuses these at the door, but a request can reach a
+		# task by other roads
+		for sKey in ('read.time.min', 'bin.time.max'):
+			with self.assertRaises(E.QueryError) as ctx:
+				runRequest(self.fLog, self.dConf, _mkReq(keys={sKey: '5'}))
+			self.assertIn(sKey, str(ctx.exception))
 
 	def test_unknown_res_is_loud(self):
 		dReq = _mkReq(res='42 s')
@@ -624,7 +792,7 @@ class TestCacheTask(unittest.TestCase):
 		with open(sPath, 'w') as f:
 			json.dump(dSrcSlow, f)
 
-		task = Task(self.fLog, self.dConf, _mkReq(params={}))
+		task = Task(self.fLog, self.dConf, _mkReq(keys={}))
 		tmr = threading.Timer(0.5, task.shutdown)
 		tmr.start()
 		rBeg = time.time()

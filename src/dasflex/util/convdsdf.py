@@ -12,6 +12,7 @@ import re
 import shlex
 
 from . import formats
+from dasflex import keys
 
 g_tKeyConvention = formats.g_tKeyConvention
 
@@ -1616,7 +1617,7 @@ def makeInternal(fLog, dConf, sPath, sLocalId, lFilters = [], sDas1Path = None):
 		sInterval = ''
 		if _isPropTrue(dProps, 'requiresInterval'):  # Ephemeris readers
 			 lBaseName.append({sF:'timeres', sA:["_", "#[%s]"%sIntKey]})
-			 sInterval = '#[read.time.inter] '
+			 sInterval = '#[%s] '%sIntKey
 			
 		if _isPropTrue(dProps, 'dropParams'):
 			dReader = {'template':'%s %s#[%s] #[%s]'%(sCmd, sInterval, sBegKey, sEndKey)}
@@ -1797,26 +1798,26 @@ def makeInternal(fLog, dConf, sPath, sLocalId, lFilters = [], sDas1Path = None):
 	dDefParams = _getDict(dParams, 'defaults')
 	if _isPropTrue(dProps, 'qstream'):
 		lRdrOut = ['qstream', None, 'binary']
-		dDefParams["das2"] = {"format.type":"qstream"}
-		dDefParams["flex"] = {"format.type":"qstream"}
+		dDefParams["das2"] = {keys.FMT_TYPE:"qstream"}
+		dDefParams["flex"] = {keys.FMT_TYPE:"qstream"}
 
 	elif _isPropTrue(dProps, 'das2Stream'):
 		lRdrOut = ['das', '2', 'binary']
 		# flex requests can handle das2 streams, we're not pulling a python here
-		dDefParams["das2"] = {"format.type":"das","format.version":"2"}
-		dDefParams["flex"] = {"format.type":"das","format.version":"2"}
+		dDefParams["das2"] = {keys.FMT_TYPE:"das",keys.FMT_VERSION:"2"}
+		dDefParams["flex"] = {keys.FMT_TYPE:"das",keys.FMT_VERSION:"2"}
 
 	elif _isPropTrue(dProps, 'das3Stream'):
 		lRdrOut = ['das', '3', 'binary']
-		dDefParams["flex"] = {"format.type":"das","format.version":"3"}
+		dDefParams["flex"] = {keys.FMT_TYPE:"das",keys.FMT_VERSION:"3"}
 		
 	else:
 		# A das1 reader, or a source with no reader of its own.  das1 is
 		# converted by the first command, see _readerOutput().
 		lRdrOut = ['das', '2', 'binary']
-		dDefParams["das2"] = {"format.type":"das","format.version":"2"}
+		dDefParams["das2"] = {keys.FMT_TYPE:"das",keys.FMT_VERSION:"2"}
 		if bDas1:
-			dDefParams["flex"] = {"format.type":"das","format.version":"2"}
+			dDefParams["flex"] = {keys.FMT_TYPE:"das",keys.FMT_VERSION:"2"}
 
 
 	# Add our supported output conversion interface controls and parameters

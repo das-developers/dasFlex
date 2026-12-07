@@ -167,7 +167,7 @@ dasflex_import -I -d /old/server/datasets
 or deleted by hand, or written by a tool of your own, run
 
 ```bash
-dasflex_update -n      # -n: only say what would change
+dasflex_update -t      # -t: only say what would change
 dasflex_update
 ```
 
@@ -197,7 +197,8 @@ Run it as the account that owns the cache directory, not as root and not
 as the web server.  `etc/dasflex_workd.service.example` is a systemd unit
 for it.  Stopping it is safe at any time: the block being built is given
 up, its request goes back on the queue, and the next start carries on
-from the blocks already finished.
+from the blocks already finished.  It logs a line when a task starts and
+when it ends; `-l debug` adds every command it runs.
 
 ```bash
 dasflex_queue active      # tasks waiting or running
@@ -215,10 +216,26 @@ dasflex_queue push mymission/waves/spectra 2024-01-01 2024-02-01 '60 s'
 ```
 
 `RES` is one of the resolutions the source's `cacheLevel` lines
-declare, or `intrinsic`.  Blocks that exist are left alone.  Add
-`--rebuild` to build them again anyway, or `--if-older-than
-2024-06-01T12:00` (local time) to rebuild only those written before a
-reader was fixed.
+declare, or `intrinsic`.  Blocks that exist are left alone.  Add `-f` to
+build them again anyway, or `-r 2024-06-01T12:00` (local time, add a `Z`
+for UTC) to rebuild only those written before a reader was fixed.  With
+`-t` the request is printed and nothing is queued.
+
+A source whose reader takes options has one set of blocks for each
+combination in use.  Give the options after `RES` as `KEY=VALUE` words,
+by the key names of the source, not the parameter names of a web query:
+
+```bash
+dasflex_queue push mymission/waves/spectra 2024-01-01 2024-02-01 '60 s' \
+   read.opts=10khz
+
+dasflex_queue keys mymission/waves/spectra   # its keys, cache levels and presets
+```
+
+The keys that pick the output format come from a preset, a block of
+ready made values in the source definition.  `flex` is used unless `-p`
+names another, and `-p none` uses none, then every key has to be given.
+`dasflex_queue keys` asks the daemon, so the daemon has to be running.
 
 The block that holds the present moment is built like any other, from the
 data that exist at that time, and it is not rebuilt by itself as more
@@ -226,8 +243,7 @@ arrive.  A processing script that adds data should end by asking for its
 range again, once for each cache level:
 
 ```bash
-dasflex_queue push mymission/waves/spectra 2024-06-01 2024-06-02 '60 s' \
-   --rebuild
+dasflex_queue push -f mymission/waves/spectra 2024-06-01 2024-06-02 '60 s'
 ```
 
 Importing a source again with `dasflex_import -I` removes the requests still

@@ -12,7 +12,7 @@
 #   PY_VER
 
 # Make sure this matches with pyproject.toml
-VERSION:=0.2.0
+VERSION:=0.3.0rc1
 
 ifeq ($(PY_BIN),)
 PY_BIN=$(shell which python)
@@ -68,7 +68,7 @@ PIP_ARGS=--isolated --no-python-version-warning
 # ########################################################################### #
 
 SRC:= \
-__init__.py conf.py duration.py errors.py \
+__init__.py cmdline.py conf.py duration.py errors.py keys.py \
 \
 handlers/__init__.py handlers/catalog.py handlers/d3data.py \
 handlers/d3form.py handlers/debug.py handlers/directory.py handlers/id.py \
@@ -80,7 +80,7 @@ scripts/websocd.py scripts/cupdate.py \
 scripts/das2test.py scripts/mkroot.py scripts/cimport.py \
 scripts/queue.py scripts/workd.py \
 \
-tasks/__init__.py tasks/cachetask.py tasks/queue.py \
+tasks/__init__.py tasks/cachetask.py tasks/keystask.py tasks/queue.py \
 \
 util/__init__.py util/catalog.py util/convdsdf.py util/formats.py \
 \
@@ -148,7 +148,7 @@ build_venv/.complete:
 	touch $@
 
 # Make sure top level scripts can at least run well enough to print their help
-# text, then run unittests.  Only auth.py has unittests so far. 
+# text, then run the unit tests.
 #
 # check_py.py first stops on an interpreter mismatch with an existing
 # test_srv venv or with DAS_WHEEL; both otherwise show up later as pip
@@ -177,7 +177,9 @@ endif
 	@for MOD in $(SCRIPT_MOD) ; do ./test_srv/bin/python -m $$MOD -h ; done
 	./test_srv/bin/python -m unittest dasflex.webutil.auth dasflex.webutil.webio \
 	   dasflex.webutil.cache dasflex.tasks.queue dasflex.tasks.cachetask \
-	   dasflex.scripts.workd dasflex.util.catalog
+	   dasflex.tasks.keystask dasflex.scripts.workd dasflex.scripts.queue \
+	   dasflex.scripts.das2test dasflex.keys dasflex.cmdline \
+	   dasflex.util.catalog
 	./test_srv/bin/dasflex_mkroot $(PWD)/test_srv BUILD_HOST
 
 # Test importing DSDF files

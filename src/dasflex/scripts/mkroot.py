@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
 import sys
-import argparse
 import platform
 import inspect
 import os
@@ -16,6 +15,8 @@ try:
 	from importlib.resources import files as resfiles
 except:
 	from importlib_resources import files as resfiles
+
+from dasflex import cmdline
 
 # ########################################################################### #
 
@@ -95,38 +96,41 @@ def copySub(path, sStripTo, sRep, dRep):
 # ########################################################################### #
 def main():
 
-	psr = argparse.ArgumentParser(
-		description = "dasFlex server root initialization."
+	# The directory options are capital letters.  The small ones mean the
+	# same thing in every dasFlex program (see dasflex/cmdline.py), and
+	# -l, -c and -s there are not directories.
+	psr = cmdline.parser('dasflex_mkroot',
+		"dasFlex server root initialization."
 	)
 
 	psr.add_argument(
-		'-e','--etc-dir', default=None, help="Set the configuration data directory. "+\
+		'-E','--etc-dir', default=None, help="Set the configuration data directory. "+\
 		"By default it will be ROOT/etc. The setting directory need not reside "+\
 		"under the server ROOT directory.", dest="sEtcDir", metavar="DIR"
 	)
 	psr.add_argument(
-		'-l','--log-dir', default=None, help="Set the web-log directory. Defaults "+\
+		'-L','--log-dir', default=None, help="Set the web-log directory. Defaults "+\
 		"to ROOT/log.  This directory must be writable by the web-server user account",
 		dest="sLogDir", metavar="DIR"
 	)
 	psr.add_argument(
-		'-c','--catalog-dir', default=None, help="Set the data source catalog directory."+\
+		'-C','--catalog-dir', default=None, help="Set the data source catalog directory."+\
 		" Defaults to ROOT/catalog. This is where dasflex_import will write data"+\
 		" source definition files.", dest="sCatDir", metavar="DIR"
 	)
 	psr.add_argument(
-		'-s','--static-dir', default=None, help="Set static web resource directory. Defaults"+\
+		'-S','--static-dir', default=None, help="Set static web resource directory. Defaults"+\
 		" to ROOT/static. This is where stylesheets, logos and other static web content"+\
 		" will reside.", dest="sResDir", metavar="DIR"
 	)
 	psr.add_argument(
-		'-r','--response-cache', default=None, help="Set the reduced-resolution stream "+\
+		'-R','--response-cache', default=None, help="Set the reduced-resolution stream "+\
 		"cache directory. This is where cached responces will be kept, and it can "+\
 		"grow quite large! Defaults to $ROOT/cache", dest="sCacheDir", metavar="DIR"
 	)
 	if platform.system() != 'Windows':
 		psr.add_argument(
-			'-o','--shared-obj-path', default=None, help="Set the shared-object path for "+\
+			'-O','--shared-obj-path', default=None, help="Set the shared-object path for "+\
 			"any sub programs that are run.  Equivalent to setting LD_LIBRARY_PATH. "+\
 			"Defaults to $ROOT/lib", dest="sLibPath", metavar="PATH"
 		)
@@ -150,7 +154,7 @@ def main():
 	def _inHelp(sText): return sText.replace('%', '%%')
 
 	psr.add_argument(
-		'-b','--bin-path', default=sDef, metavar="PATH", dest="sBinPath",
+		'-B','--bin-path', default=sDef, metavar="PATH", dest="sBinPath",
 		help="Set the path for any reducers or other sub-programs launched by dasFlex."+\
 		" Defaults to: '%s'."%_inHelp(sDef) + " For tighter security you can "+\
 		"restrict this to just %s"%_inHelp(sTight)
@@ -158,7 +162,7 @@ def main():
 	# Walk up stack to SOMEPLACE from SOMPLACE/dasflex/scripts/mkroot.py
 	sDef = dname(dname(dname(os.path.abspath(inspect.stack()[0][1]))))
 	psr.add_argument(
-		'-p','--py-path', default=sDef, help="Set the module path for dasFlex components."+\
+		'-P','--py-path', default=sDef, help="Set the module path for dasFlex components."+\
 		" Defaults to: '%s'.  There is rarely a reason to change this"%_inHelp(sDef),
 		dest="sPyPath", metavar="PATH"
 	)
@@ -228,7 +232,7 @@ def main():
 	if opts.sCacheDir: dRep['CACHE_DIR'] = opts.sCacheDir
 	else: dRep['CACHE_DIR'] = pjoin(sRoot, 'cache')
 
-	# There is no -o option on Windows, but dasflex.conf has a LIB_PATH line
+	# There is no -O option on Windows, but dasflex.conf has a LIB_PATH line
 	# everywhere, and a template with a value missing is not written at all
 	sLibPath = getattr(opts, 'sLibPath', None)
 	if sLibPath: dRep['LIB_PATH'] = sLibPath

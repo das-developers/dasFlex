@@ -24,15 +24,31 @@ needs to know has to be written into redis by the server side, and whatever
 it wants done has to travel as a request.
 
 A request is small and says WHAT is wanted, never HOW to make it.  For a
-cache build that is the data source, a time range, a resolution and the
-query parameters as a client would send them::
+cache build that is the data source, a range along a coordinate, a
+resolution and the data source keys the blocks are made with::
 
     { "type": "cache", "source": "tracers/tracers-2/l2/efi_eac_spec",
       "ranges": { "time": ["2026-09-27T00:00:00","2026-09-28T00:00:00"] },
       "res": "60 s",
-      "params": { "read.data": "tscs.bx" },
-      "convention": "flex",
+      "keys": { "read.data": "tscs.bx" },
+      "preset": "flex",
       "ifOlderThan": "2026-11-07T06:00:00Z" }
+
+"keys" are the source's own key = value pairs, by the names its command
+templates use.  They are not the parameters of a web query: the work
+queue sits below the web interface, and a query's parameters have been
+turned into keys before a request is written.  The range and the
+resolution are never given as keys, the daemon sets those block by block
+from "ranges" and "res".
+
+"preset" is optional.  It names a block of ready made key values in the
+source's definition (internal.json, parameters.defaults); the keys of the
+request are laid over it.  A person typing a request uses one to be spared
+the output format keys.  The web server names none, it writes out every
+key it used.
+
+"ifOlderThan" is optional too: blocks written before that time are built
+again.
 
 The daemon works out the reader command and the file names when it RUNS the
 request, from the catalog as it is at that moment.  A request is therefore
@@ -67,8 +83,9 @@ numbers (WORK_QUEUE_CONN = host:port:dbnum).
   pending:<digest>  marks a request as already queued, holds its task
                     number, expires after PENDING_TTL seconds
   task:<number>     HASH, the record of one task: state, type, a one line
-                    description, the request, step counters, times, worker
-                    and last error.  Expires WORK_RECORD_TTL after queuing,
+                    description, the request, step counters, times, worker,
+                    last error and, for a task that answers a question,
+                    the result.  Expires WORK_RECORD_TTL after queuing,
                     renewed when the task ends.
   tasks:active      SET of task numbers that are queued or running
   tasks:recent      LIST of the last RECENT_MAX task numbers to end
@@ -96,6 +113,7 @@ except ImportError:
 
 from .. import errors as E
 from .. import duration
+from .. import keys as K
 
 
 # ########################################################################## #
@@ -269,14 +287,32 @@ def getBroker(fLog, dConf, rConnectSecs=3.0):
 # exist, does it have that resolution) is only known to the task module,
 # and is checked when the request is run.
 
-def _cacheShape(dReq):
-	"""Check a "cache" request, return a one line description of it."""
+def _sourceId(dReq):
 	sSrc = dReq.get('source')
 	if not isinstance(sSrc, str) or len(sSrc.strip('/')) == 0:
 		raise E.QueryError("Request has no source id")
 	for sComp in sSrc.split('/'):
 		if sComp in ('', '.', '..'):
 			raise E.QueryError("Bad source id '%s'"%sSrc)
+	return sSrc
+
+
+def _onlyMembers(dReq, tKnown):
+	"""A member that is not known is refused, not passed over.  A request
+	written by hand with "keys" misspelled would otherwise be carried out
+	without them, and build blocks nobody asked for."""
+	for sName in dReq:
+		if (sName not in tKnown) and (sName not in BOOKKEEPING):
+			raise E.QueryError(
+				"Request member '%s' is not known, a '%s' request has: %s"%(
+				sName, dReq.get('type'), ', '.join(tKnown)))
+
+
+def _cacheShape(dReq):
+	"""Check a "cache" request, return a one line description of it."""
+	_onlyMembers(dReq, ('type', 'source', 'ranges', 'res', 'keys', 'preset',
+	                    'ifOlderThan'))
+	sSrc = _sourceId(dReq)
 
 	dRanges = dReq.get('ranges')
 	if not isinstance(dRanges, dict) or len(dRanges) == 0:
@@ -292,8 +328,17 @@ def _cacheShape(dReq):
 	if not isinstance(dReq.get('res'), str) or len(dReq['res']) == 0:
 		raise E.QueryError("Request has no resolution")
 
-	if not isinstance(dReq.get('params', {}), dict):
-		raise E.QueryError("Request params member is not an object")
+	dKeys = dReq.get('keys', {})
+	if not isinstance(dKeys, dict):
+		raise E.QueryError("Request keys member is not an object")
+	for sKey in dKeys:
+		sWhy = rangeKeyTrouble(sKey, dRanges)
+		if sWhy:
+			raise E.QueryError(sWhy)
+
+	if ('preset' in dReq) and (
+	   not isinstance(dReq['preset'], str) or len(dReq['preset']) == 0):
+		raise E.QueryError("Request preset member is not a name")
 
 	if 'ifOlderThan' in dReq:
 		parseUtc(dReq['ifOlderThan'])  # raises QueryError itself
@@ -301,9 +346,38 @@ def _cacheShape(dReq):
 	return '%s, %s, %s'%(sSrc, dReq['res'], ', '.join(lAbout))
 
 
+def rangeKeyTrouble(sKey, lCoords):
+	"""Say why a key may not be given in a cache request, or None if it may.
+
+	The keys that hold the range and the resolution of a coordinate the
+	request runs along are set by the daemon, once for every block, from
+	"ranges" and "res".  One given by hand as well would either be
+	overwritten without a word or, worse, not be.
+
+	:param lCoords: names of the coordinates the request has ranges for.
+	"""
+	t = K.coordRole(sKey)
+	if (t is None) or (t[0] not in lCoords):
+		return None
+	if t[1] in ('min', 'max'):
+		return ("The key '%s' is set from the %s range of the request, "
+		        "it can not be given as well"%(sKey, t[0]))
+	if t[1] == 'res':
+		return ("The key '%s' is set from the resolution of the request, "
+		        "it can not be given as well"%sKey)
+	return None
+
+
+def _keysShape(dReq):
+	"""Check a "keys" request: which keys does a data source take?"""
+	_onlyMembers(dReq, ('type', 'source'))
+	return 'keys of %s'%_sourceId(dReq)
+
+
 # Request type -> function that checks one and describes it in a line
 g_dShapes = {
 	'cache': _cacheShape,
+	'keys':  _keysShape,
 }
 
 
@@ -347,12 +421,14 @@ def digest(dReq):
 # ########################################################################## #
 # Putting work on the queue
 
-def pushRequest(fLog, dConf, broker, dReq, bLow=False):
+def pushRequest(fLog, dConf, broker, dReq, bLow=False, bNext=False):
 	"""Queue one request and open its task record.
 
 	:param dReq: the request dictionary.  The copy that is queued also gets
 	   the task number ("task") and the time ("queued").
 	:param bLow: put it on the low priority queue.
+	:param bNext: put it at the head of the normal queue, to be the next
+	   one taken.  For a question someone is waiting on the answer to.
 	:returns: (nTask, bNew).  If the same work is already queued its task
 	   number comes back with bNew False and nothing is added.
 	:raises: QueryError for a badly formed request, ServerError if redis
@@ -401,9 +477,12 @@ def pushRequest(fLog, dConf, broker, dReq, bLow=False):
 	broker.expire(sKey, ttlSecs(dConf))
 	broker.sadd(KEY_ACTIVE, nId)
 
-	sQueue = KEY_QUEUE_LOW if bLow else KEY_QUEUE
-	broker.lpush(sQueue, json.dumps(dPush, sort_keys=True,
-	                                separators=(',', ':')))
+	sQueue = KEY_QUEUE_LOW if (bLow and not bNext) else KEY_QUEUE
+	sRaw = json.dumps(dPush, sort_keys=True, separators=(',', ':'))
+	if bNext:
+		broker.rpush(sQueue, sRaw)   # the right end is the one taken from
+	else:
+		broker.lpush(sQueue, sRaw)
 	fLog.write("   QUEUE: task %d added to %s"%(nId, sQueue))
 	return (nId, True)
 
@@ -629,8 +708,18 @@ def _closeTask(broker, nId, sState, sError):
 	return dUp
 
 
-def taskFinish(fLog, dConf, broker, nId, bOk, sError=''):
-	"""Close a task's record as done or failed."""
+def taskFinish(fLog, dConf, broker, nId, bOk, sError='', result=None):
+	"""Close a task's record as done or failed.
+
+	:param result: what the task found out, for a task that answers a
+	   question.  Anything JSON can hold; it is kept on the record as text
+	   under "result" for the one who asked to read.
+	"""
+	if result is not None:
+		# Before the state changes: whoever is waiting for "done" must
+		# find the answer already there
+		broker.hset(taskKey(nId), mapping={
+			'result': json.dumps(result, sort_keys=True)})
 	dUp = _closeTask(broker, nId, 'done' if bOk else 'failed', sError)
 	broker.expire(taskKey(nId), ttlSecs(dConf))
 	sTook = (', took %s s'%dUp['took']) if 'took' in dUp else ''
@@ -757,8 +846,8 @@ def _req(**dOver):
 		'source': 'examples/spectra',
 		'ranges': {'time': ['2026-09-27T00:00:00', '2026-09-28T00:00:00']},
 		'res': '60 s',
-		'params': {'read.opts': '10khz'},
-		'convention': 'flex',
+		'keys': {'read.opts': '10khz'},
+		'preset': 'flex',
 	}
 	dReq.update(dOver)
 	return dReq
@@ -780,8 +869,8 @@ class TestCanonical(unittest.TestCase):
 
 	def test_stable_text(self):
 		sA = canonical({'source':'x', 'res':'60s', 'ranges':{'b':[1,2],'a':[3,4]},
-		                'params':{}})
-		sB = canonical({'params':{}, 'ranges':{'a':[3,4],'b':[1,2]},
+		                'keys':{}})
+		sB = canonical({'keys':{}, 'ranges':{'a':[3,4],'b':[1,2]},
 		                'res':'60s', 'source':'x'})
 		self.assertEqual(sA, sB)
 		self.assertNotIn(' ', sA)
@@ -796,7 +885,9 @@ class TestCanonical(unittest.TestCase):
 
 	def test_digest_sees_the_work(self):
 		self.assertNotEqual(digest(_req()), digest(_req(res='600 s')))
-		self.assertNotEqual(digest(_req()), digest(_req(convention='das2')))
+		self.assertNotEqual(digest(_req()), digest(_req(preset='das2')))
+		self.assertNotEqual(digest(_req()),
+			digest(_req(keys={'read.opts': '1khz'})))
 		self.assertNotEqual(digest(_req()),
 			digest(_req(ifOlderThan='2026-11-07T00:00:00Z')))
 
@@ -808,6 +899,15 @@ class TestValidate(unittest.TestCase):
 			'examples/spectra, 60 s, 2026-09-27T00:00:00 to 2026-09-28T00:00:00')
 		self.assertTrue(validateRequest(
 			_req(ifOlderThan='2026-11-07T00:00:00Z')))
+		# no preset and no keys at all is a request too
+		dReq = _req()
+		del dReq['preset']; del dReq['keys']
+		self.assertTrue(validateRequest(dReq))
+		# the interval is an ordinary key as far as the queue goes
+		self.assertTrue(validateRequest(_req(keys={'read.time.inter':'60'})))
+		self.assertEqual(validateRequest(
+			{'type':'keys', 'source':'examples/spectra'}),
+			'keys of examples/spectra')
 
 	def test_bad(self):
 		self.assertRaises(E.QueryError, validateRequest, [])
@@ -821,6 +921,24 @@ class TestValidate(unittest.TestCase):
 		# a time without a zone is refused
 		self.assertRaises(E.QueryError, validateRequest,
 			_req(ifOlderThan='2026-11-07T00:00:00'))
+		self.assertRaises(E.QueryError, validateRequest, _req(keys=['a=b']))
+		self.assertRaises(E.QueryError, validateRequest, _req(preset=''))
+
+	def test_unknown_member_is_refused(self):
+		# a misspelled member must not be passed over in silence
+		for sName in ('params', 'convention', 'key', 'ifolderthan'):
+			with self.assertRaises(E.QueryError) as ctx:
+				validateRequest(_req(**{sName: 'x'}))
+			self.assertIn(sName, str(ctx.exception))
+
+	def test_range_and_resolution_are_not_keys(self):
+		for sKey in ('read.time.min', 'read.time.max', 'bin.time.max'):
+			with self.assertRaises(E.QueryError) as ctx:
+				validateRequest(_req(keys={sKey: '1'}))
+			self.assertIn(sKey, str(ctx.exception))
+		# the same shape of name along a coordinate the request does not
+		# run along is the source's own business
+		self.assertTrue(validateRequest(_req(keys={'read.scet.min': '1'})))
 
 
 class TestQueue(unittest.TestCase):
@@ -865,6 +983,22 @@ class TestQueue(unittest.TestCase):
 		dSecond = json.loads(takeRequest(self.broker, 'w.1'))
 		self.assertEqual(dSecond['res'], '60 s')
 		self.assertIsNone(takeRequest(self.broker, 'w.1'))
+
+	def test_a_question_goes_first(self):
+		self._push()
+		pushRequest(self.fLog, self.dConf, self.broker,
+			{'type':'keys', 'source':'examples/spectra'}, bNext=True)
+		self.assertEqual(
+			json.loads(takeRequest(self.broker, 'w.1'))['type'], 'keys')
+
+	def test_result_is_there_when_done(self):
+		(nId, _) = pushRequest(self.fLog, self.dConf, self.broker,
+			{'type':'keys', 'source':'examples/spectra'})
+		taskFinish(self.fLog, self.dConf, self.broker, nId, True,
+		           result={'keys': ['read.opts']})
+		dRec = taskStatus(self.broker, nId)
+		self.assertEqual(dRec['state'], 'done')
+		self.assertEqual(json.loads(dRec['result']), {'keys': ['read.opts']})
 
 	def test_taken_request_is_held_until_done(self):
 		self._push()

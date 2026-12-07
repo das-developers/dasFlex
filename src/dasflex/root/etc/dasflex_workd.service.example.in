@@ -29,9 +29,10 @@ Type=simple
 User=CHANGE_ME
 Group=CHANGE_ME
 
-# -n is how many cache builds run at the same time.  Each one runs a
+# -w is how many cache builds run at the same time.  Each one runs a
 # reader, so size it to what the disks and the data servers can take.
-ExecStart=%(PY_HOME)s/bin/dasflex_workd -c %(ETC_DIR)s/dasflex.conf -n 4
+# Add "-l debug" to have every command that is run in the journal.
+ExecStart=%(PY_HOME)s/bin/dasflex_workd -c %(ETC_DIR)s/dasflex.conf -w 4
 
 # On stop the daemon gives up the block it is building, puts the request
 # back on the queue and ends, normally within a few seconds.

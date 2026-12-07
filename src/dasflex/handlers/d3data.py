@@ -13,6 +13,7 @@ from urllib.parse import unquote_plus as urlDec
 from urllib.parse import parse_qsl as queryDec
 
 from dasflex import conf
+from dasflex import keys
 from dasflex.webutil import webio
 
 U = None # Namespace placeholder for the webutil module
@@ -304,9 +305,12 @@ def _queueBuilds(fLog, dConf, sol):
 		broker.disconnect()
 
 
-def _fromCache(dConf, fLog, sPathInfo, dSrc, sConv, dParams, sLiveCmd):
+def _fromCache(dConf, fLog, sPathInfo, dSrc, dParams, sLiveCmd):
 	"""Decide between the cache and the reader for one query.
 
+	:param dParams: the keys of the query, translated and with defaults
+	   filled in.  The query convention is not passed on: the cache works
+	   in data source keys and has no use for it.
 	:param sLiveCmd: the command line that runs the reader
 	:returns: the command line to run.  That is sLiveCmd unless every block
 	   the query needs is in the cache.
@@ -321,13 +325,13 @@ def _fromCache(dConf, fLog, sPathInfo, dSrc, sConv, dParams, sLiveCmd):
 	try:
 		sLocalId = sPathInfo[len('/source/'):].rstrip('/').rsplit('/', 1)[0].lower()
 
-		# The solver needs to know which query parameters carry the time
-		# range and the resolution.  That is written in the public half of
-		# the source definition, next to the one already loaded.
+		# The solver needs to know which coordinates the source has and
+		# the span each is valid over.  That is written in the public half
+		# of the source definition, next to the one already loaded.
 		sIface = "%s/root/%s/flex.json"%(dConf['DATASRC_ROOT'], sLocalId)
 		dIface = conf.loadJson(sIface)
 
-		sol = U.cache.solve(fLog, dConf, sLocalId, dSrc, dIface, dParams, sConv)
+		sol = U.cache.solve(fLog, dConf, sLocalId, dSrc, dIface, dParams)
 		if not sol.cacheable:
 			return sLiveCmd
 
@@ -394,6 +398,16 @@ def handleReq(modUtil, sReqType, dConf, fLog, form, sPathInfo):
 	# Ignore:
 	#   Form keys that upload files
 	#   Form keys that are empty
+	#
+	# This is the one place where the parameters of a web query become data
+	# source keys: the defaults of the query convention go in first, then
+	# each parameter under the key name its convention maps it to.  Past
+	# this point nothing knows which convention the query came under.  The
+	# cache and the work queue get dParams as they stand here, so a default
+	# or a translation added anywhere else would not reach them.
+	#
+	# The key names a translation maps the range and resolution TO are not
+	# free to choose, see dasflex/keys.py.
 
 	dParams = {}
 	if ('parameters' in dSrc) and ('defaults' in dSrc['parameters']) \
@@ -485,7 +499,7 @@ def handleReq(modUtil, sReqType, dConf, fLog, form, sPathInfo):
 
 	# Authorization was checked above, so a reply from the cache is held to
 	# the same access rules as one from the reader.
-	sCmd = _fromCache(dConf, fLog, sPathInfo, dSrc, sConv, dParams, sCmd)
+	sCmd = _fromCache(dConf, fLog, sPathInfo, dSrc, dParams, sCmd)
 
 	fLog.write("   Exec Host: %s"%platform.node())
 	fLog.write("   Exec Cmd: %s"%sCmd)
@@ -503,7 +517,7 @@ def handleReq(modUtil, sReqType, dConf, fLog, form, sPathInfo):
 
 	if (nRet != 0) or (not bMsgBody):
 		sVer = ""
-		if 'format.version' in dParams: sVer = dParams['format.version']
+		if keys.FMT_VERSION in dParams: sVer = dParams[keys.FMT_VERSION]
 		_failReply(dConf, fLog, form, nRet, sStdErr, bHdrSent, sMimeType, sVer)
 
 	return nRet

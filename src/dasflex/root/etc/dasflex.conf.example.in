@@ -289,7 +289,7 @@ WORK_QUEUE_BROKER = redis
 WORK_QUEUE_CONN = localhost:6379:0
 
 # How many requests dasflex_workd works on at the same time, unless it is
-# started with -n.  Each one runs a reader program.
+# started with -w.  Each one runs a reader program.
 
 WORK_PROCESSES = 4
 

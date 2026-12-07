@@ -128,13 +128,15 @@ DESCRIPTION:
 OPTIONS:
    -h, --help  Print this help message and exit
 
+   -v, --version
+               Print the version of the installed dasFlex package and exit
+
    -c FILE, --config=FILE
                Use FILE as the dasflex.conf configuration.  The file can also
                be given as the one argument, or left out if the environment
                variable DASFLEX_CONFIG is set.
 
-   -n, --dry-run
-               Report what would change, write nothing.
+   -t, --test  Report what would change, write nothing.
 
    -d DIR, --cat-dir=DIR
                Instead of updating the server's catalogs, update an alternate
@@ -145,7 +147,7 @@ EXAMPLES:
    do it:
 
       rm -r /var/www/dasflex/catalog/root/juno/wav/old_survey
-      dasflex_update -n -c /var/www/dasflex/etc/dasflex.conf
+      dasflex_update -t -c /var/www/dasflex/etc/dasflex.conf
       dasflex_update -c /var/www/dasflex/etc/dasflex.conf
 
 SEE ALSO:
@@ -163,10 +165,17 @@ def main():
 	psr.add_option('-c', '--config', dest="sConfig",
 		default=os.getenv('DASFLEX_CONFIG'))
 	psr.add_option('-d', '--cat-dir', dest="sCatDir", default=None)
-	psr.add_option('-n', '--dry-run', action="store_true", dest="bDryRun",
+	psr.add_option('-t', '--test', action="store_true", dest="bTest",
+		default=False)
+	psr.add_option('-v', '--version', action="store_true", dest="bVersion",
 		default=False)
 
 	(opts,lPaths) = psr.parse_args()
+
+	if opts.bVersion:
+		from dasflex import cmdline
+		print("dasflex %s"%cmdline.version())
+		return 0
 
 	if len(lPaths) > 1:
 		perr("Only one configuration file can be given.  Use -h for help.")
@@ -211,9 +220,9 @@ def main():
 		return 20
 
 	# Everything is read and written through this, it is what knows the
-	# difference between a real run and a dry one and keeps the list of
+	# difference between a real run and a test and keeps the list of
 	# changes.  A catalog area with nothing in it yet gets an empty root.
-	out = U.catalog.Writer(opts.bDryRun)
+	out = U.catalog.Writer(opts.bTest)
 
 	U.catalog.refreshTree(fLog, dConf, opts.sCatDir, out)
 
@@ -227,8 +236,8 @@ def main():
 
 	if len(lLines) == 0:
 		perr("No changes, %s is up to date"%opts.sCatDir)
-	elif opts.bDryRun:
-		perr("Dry run: %d file(s) would change under %s, nothing was written"%(
+	elif opts.bTest:
+		perr("Test only: %d file(s) would change under %s, nothing was written"%(
 			len(lLines), opts.sCatDir))
 
 	return 0

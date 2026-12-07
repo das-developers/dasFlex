@@ -14,14 +14,16 @@ A task module provides one class:
 
    class Task:
       def __init__(self, fLog, dConf, dReq, report)
-      def run(self)        returns {'ok': bool, 'error': text, ...}
+      def run(self)        returns {'ok': bool, 'error': text, ...}; a task
+                           that answers a question adds 'result', which
+                           is kept on the task record for the asker
       def shutdown(self)   called from a signal handler: stop soon, run()
                            then raises dasflex.errors.CancelOp
 
 How it runs
 -----------
 
-One parent process starts N workers (-n) and then only minds them: it
+One parent process starts N workers (-w) and then only minds them: it
 restarts one that dies, renews their signs of life in redis, and puts back
 on the queue any request that was held by a worker that no longer exists.
 
@@ -31,7 +33,9 @@ it is worked on, so a worker that is killed loses nothing.
 
 The program stays in the foreground and logs to standard error, which is
 what systemd expects (Type=simple; the journal keeps the log).  It does
-not detach itself or write a pid file.
+not detach itself or write a pid file.  How much is logged is set with -l:
+at "info" one line when a task starts and one when it ends, at "debug"
+also how each request was worked out and every command that was run.
 
 Stopping (SIGTERM or SIGINT): the block or step in progress is given up,
 the request goes back to the head of the queue, and the next start picks
@@ -42,7 +46,6 @@ after changing them.  Data source definitions in the catalog are read anew
 for each request.
 """
 
-import argparse
 import importlib
 import json
 import os
@@ -51,6 +54,7 @@ import sys
 import time
 import traceback
 
+from dasflex import cmdline
 from dasflex import conf
 from dasflex import errors as E
 from dasflex.tasks import queue as Q
@@ -58,6 +62,7 @@ from dasflex.tasks import queue as Q
 # Request type -> the module that carries it out
 g_dTaskModules = {
 	'cache': 'dasflex.tasks.cachetask',
+	'keys':  'dasflex.tasks.keystask',
 }
 
 WAIT_SECS     = 5     # longest a worker waits on an empty queue before it
@@ -72,12 +77,20 @@ REDIS_SECS    = 30    # pause between attempts to reach redis
 # ########################################################################## #
 
 class Log(object):
-	"""Timestamped lines on standard error, tagged with who wrote them."""
+	"""Timestamped lines on standard error, tagged with who wrote them.
+
+	Messages below the console level are dropped, see cmdline.levelOf()
+	for how a message's level is told.  The level is the same for every
+	Log of the process, and for the worker processes forked from it.
+	"""
+	sLevel = 'info'
 
 	def __init__(self, sWho):
 		self.sWho = sWho
 
 	def write(self, sMsg):
+		if not cmdline.shown(sMsg, Log.sLevel):
+			return
 		sWhen = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime())
 		for sLine in str(sMsg).split('\n'):
 			if len(sLine.strip()) > 0:
@@ -173,7 +186,8 @@ class Worker(object):
 			dSum = self.task.run()
 			if nId:
 				Q.taskFinish(fLog, self.dConf, broker, nId,
-				             bool(dSum.get('ok', True)), dSum.get('error', ''))
+				             bool(dSum.get('ok', True)), dSum.get('error', ''),
+				             dSum.get('result'))
 		except E.CancelOp as e:
 			fLog.write("   %s"%str(e))
 			Q.returnRequest(fLog, broker, self.sName, sRaw)
@@ -396,26 +410,27 @@ class Parent(object):
 # ########################################################################## #
 
 def main(lArgs=None):
-	psr = argparse.ArgumentParser(
-		prog="dasflex_workd",
-		description="Carry out background work for a dasFlex server, such "
-		"as building cache blocks.  Takes requests from the work queue "
-		"named by WORK_QUEUE_CONN in the server's dasflex.conf.  Runs in "
-		"the foreground and logs to standard error; stop it with SIGTERM "
-		"or Ctrl-C.",
-		epilog="Requests are queued by the server when a query finds cache "
+	psr = cmdline.parser("dasflex_workd",
+		"Carry out background work for a dasFlex server, such as building "
+		"cache blocks.  Takes requests from the work queue named by "
+		"WORK_QUEUE_CONN in the server's dasflex.conf.  Runs in the "
+		"foreground and logs to standard error; stop it with SIGTERM or "
+		"Ctrl-C.",
+		"Requests are queued by the server when a query finds cache "
 		"blocks missing, and by hand with dasflex_queue."
 	)
 	psr.add_argument('-c', '--config', metavar='FILE',
 		help="The server's dasflex.conf.  Without this option the "
 		"environment variable DASFLEX_CONFIG is used.")
-	psr.add_argument('-n', '--workers', type=int, default=None, metavar='N',
+	cmdline.addLevel(psr)
+	psr.add_argument('-w', '--workers', type=int, default=None, metavar='N',
 		help="How many requests to work on at the same time.  The default "
 		"is WORK_PROCESSES from dasflex.conf, or 4.")
 	psr.add_argument('--drain', action='store_true',
 		help="Work until the queue is empty, then exit.  For scripts and "
 		"tests.")
 	opts = psr.parse_args(lArgs)
+	Log.sLevel = opts.level
 
 	fLog = Log('workd')
 
@@ -542,12 +557,24 @@ class TestWorker(unittest.TestCase):
 		sPath = os.path.join(self.dConf['DATASRC_ROOT'], 'root', 'test',
 		                     'echosrc', 'internal.json')
 		with open(sPath, 'w') as f: json.dump(dBad, f)
-		nId = self._push(params={})
+		nId = self._push(keys={})
 		self.worker.step(0)
 		dRec = Q.taskStatus(self.broker, nId)
 		self.assertEqual(dRec['state'], 'failed')
 		self.assertEqual(dRec['stepsFailed'], '2')
 		self.assertEqual(dRec['lastError'], '2 of 2 blocks failed')
+
+	def test_a_question_is_answered_on_the_record(self):
+		(nId, _) = Q.pushRequest(self.fLog, self.dConf, self.broker,
+			{'type':'keys', 'source':'test/echosrc'})
+		self.assertTrue(self.worker.step(0))
+		dRec = Q.taskStatus(self.broker, nId)
+		self.assertEqual(dRec['state'], 'done', self.fLog.text())
+		dAns = json.loads(dRec['result'])
+		self.assertEqual([d['key'] for d in dAns['keys']],
+			['read.time.min', 'read.time.max', 'bin.time.max', 'read.opts'])
+		self.assertEqual(dAns['levels'], ['600 s', 'intrinsic'])
+		self.assertEqual(sorted(dAns['presets']), ['flex'])
 
 	def test_stop_gives_the_request_back(self):
 		nId = self._push()

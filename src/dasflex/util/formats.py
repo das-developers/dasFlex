@@ -4,17 +4,20 @@ import os.path
 import json
 
 from dasflex import conf
+from dasflex import keys
 
 g_sParamSecFrac = "format.secfrac"
 g_sParamSigDigit = "format.sigdigit"
 g_sParamDelim = "format.delim"
 g_sParamNoComp = 'format.cdf.nocomp'
 
-# This is just a convetion used by this server, federated catalog items
-# advertise thier keys in an API file.
+# The keys every data source on a server names the same way, in the order
+# the importer unpacks them.  The names themselves are fixed in dasflex/keys.py
+# and are not to be spelled out here: the cache system finds a source's range
+# and resolution by them.
 g_tKeyConvention = (
-	"read.time.min", "read.time.max", "bin.time.max", "read.time.inter",
-	"read.opts", "format.type", "format.version", g_sParamNoComp
+	keys.rangeMin(), keys.rangeMax(), keys.resolution(), keys.interval(),
+	keys.OPTS, keys.FMT_TYPE, keys.FMT_VERSION, g_sParamNoComp
 )
 
 # ########################################################################## #
@@ -203,7 +206,7 @@ def getFormatSelection(dConf, lRdrOut, bWebSockConn=False):
 	if sRdr == 'qstream':
 		dSettings = {
 			"enabled":{'type':'boolean', "value":True,
-				"set":{"param":"format.type", "value":"qstream"},
+				"set":{"param":keys.FMT_TYPE, "value":"qstream"},
 			}
 		}
 		dFmts['qstream'] = {
@@ -238,7 +241,7 @@ def getFormatSelection(dConf, lRdrOut, bWebSockConn=False):
 			"mimeTypes":lMimes,
 			'props':{
 				"enabled":{'type':'boolean', "xorGroup":"format", "value":True, 
-					"set":{"value":True, "param":"format.type", 'pval':'das'}
+					"set":{"value":True, "param":keys.FMT_TYPE, 'pval':'das'}
 				}
 			}
 		}
@@ -277,7 +280,7 @@ def getFormatSelection(dConf, lRdrOut, bWebSockConn=False):
 		if len(lVers) > 1:
 			lVers = [ {"value":s} for s in lVers ]
 			dFmts['das']['props']['version']['set'] = { 
-				"param":"format.version", "enum":lVers 
+				"param":keys.FMT_VERSION, "enum":lVers 
 			}
 			lPropOrder.append('version')
 
@@ -317,7 +320,7 @@ def getFormatSelection(dConf, lRdrOut, bWebSockConn=False):
 			#"extension":".csv",
 			'props':{
 				"enabled":{'type':'boolean', "xorGroup":"format", "value":False,
-					"set":{"value":True, "param":"format.type", "pval":"csv"},
+					"set":{"value":True, "param":keys.FMT_TYPE, "pval":"csv"},
 				},
 				"delim":{
 					"label":"Field Deliminator",
@@ -345,7 +348,7 @@ def getFormatSelection(dConf, lRdrOut, bWebSockConn=False):
 			#"extension":".cdf",
 			'props':{
 				"enabled":{'type':'boolean', "xorGroup":"format", "value":False,
-					"set":{"value":True, "param":"format.type", "pval":"cdf"},
+					"set":{"value":True, "param":keys.FMT_TYPE, "pval":"cdf"},
 				},
 				"nocompress":{
 					"label":"No-Compression",
@@ -420,7 +423,7 @@ def addFormatHttpParams(dConf, dParams, lRdrOut, bWebSockConn=False):
 	sVer = lRdrOut[1]
 	sVar = lRdrOut[2]
 
-	dParams["format.type"]     = {
+	dParams[keys.FMT_TYPE]     = {
 		"required":False, 'type':'enum',	"enum":["das","csv","png","votable","qstream"]
 	}
 	dParams["format.secfrac"]  = {"required":False, "type":"integer", "range":[0,9]}
@@ -446,7 +449,7 @@ def addFormatHttpParams(dConf, dParams, lRdrOut, bWebSockConn=False):
 		"type":"enum",
 		"enum":["text","xml","binary"]
 	}
-	dParams['format.version']  = {"required":False, "type":"string"}
+	dParams[keys.FMT_VERSION]  = {"required":False, "type":"string"}
 	
 ##############################################################################
 def getCommands(dConf, lRdrOut):
@@ -487,8 +490,8 @@ def getCommands(dConf, lRdrOut):
 			dFormatters['das1_to_das2'] = {
 				'label':sCmd,
 				'title':'das v1.1 (tagged) to v2 converter',
-				'template':'%s -s -tBeg #%s'%(sCmd, sKeyBeg),
-				'activation':[{'key':'format.version','value':"2", 'compare':'ge'}],
+				'template':'%s -s -tBeg #[%s]'%(sCmd, sKeyBeg),
+				'activation':[{'key':keys.FMT_VERSION,'value':"2", 'compare':'ge'}],
 				'input':{'type':'das','version':'1.1'},
 				'output':{'type':'das','version':'2'},
 				'order': 2
@@ -507,8 +510,8 @@ def getCommands(dConf, lRdrOut):
 				),
 				'activation':[
 					{'key':'format.serial', 'value':'text'},
-					{'key':'format.type',   'value':'das'},
-					{'key':'format.version','value':'2'}
+					{'key':keys.FMT_TYPE,   'value':'das'},
+					{'key':keys.FMT_VERSION,'value':'2'}
 				],
 				'input':{'type':'das','version':'2'},
 				'output':{'type':'das','version':'2','variant':'text'},
@@ -528,8 +531,8 @@ def getCommands(dConf, lRdrOut):
 				),
 				'activation':[
 					{'key':'format.serial', 'value':'text'},
-					{'key':'format.type',   'value':'das'},
-					{'key':'format.version','value':'3'}
+					{'key':keys.FMT_TYPE,   'value':'das'},
+					{'key':keys.FMT_VERSION,'value':'3'}
 				],
 				'input':{'type':'das','version':'3'},
 				'output':{'type':'das','version':'3','variant':'text'},
@@ -554,13 +557,13 @@ def getCommands(dConf, lRdrOut):
 					'#[format.headers# #-n] #[format.csv.props#-p#] ',
 					'#[format.csv.dsid# #-i] '
 				],
-				'activation':[{'key':'format.type','value':'csv'}],
+				'activation':[{'key':keys.FMT_TYPE,'value':'csv'}],
 				'input':{'type':'das'}, # Can do both das2 and das3
 				'output':{'type':'csv'}, 
 				'order': 5,    # Same as the das2_ascii converter on purpose
 				'set':[ 
-					{"key":"format.type",   "value":"das"}, 
-					{"key":"format.version","value":sVer }
+					{"key":keys.FMT_TYPE,   "value":"das"}, 
+					{"key":keys.FMT_VERSION,"value":sVer }
 				]
 			}
 
@@ -570,13 +573,13 @@ def getCommands(dConf, lRdrOut):
 				'label':sCmd,
 				'title':'das to CDF converter',
 				'template':'%s #[%s#-u#]'%(sCmd, sKeyComp),
-				'activation':[{'key':'format.type','value':'cdf'}],
+				'activation':[{'key':keys.FMT_TYPE,'value':'cdf'}],
 				'input':{'type':'das'},
 				'output':{'type':'cdf'},
 				'order':5,
 				'set':[ 
-					{"key":"format.type",   "value":"das"}, 
-					{"key":"format.version","value":sVer }
+					{"key":keys.FMT_TYPE,   "value":"das"}, 
+					{"key":keys.FMT_VERSION,"value":sVer }
 				]
 			}
 			
@@ -588,7 +591,7 @@ def getCommands(dConf, lRdrOut):
 					'template':'%s #[%s#-w @#] #[%s#-h @#]'%(
 						sCmd, 'format.width', 'format.height'
 					),
-					'activation':[{'key':'format.type','value':'png'}],
+					'activation':[{'key':keys.FMT_TYPE,'value':'png'}],
 					'input':{'type':'das','version':'2'},
 					'output':{'type':'png'},
 					'streaming':False,
