@@ -286,7 +286,10 @@ def main():
 		dDirs['Examples'] = "%s/dsdf/Examples"%sRoot
 
 	for sDir in dDirs.keys():
-		for path in resfiles('dasflex.root.%s'%sDir).iterdir():
+		# The directories under root/ have no __init__.py.  files() takes
+		# such a directory by name only on Python 3.10 and later, so start
+		# from the dasflex package, which works on 3.9 too.
+		for path in resfiles('dasflex').joinpath('root', sDir).iterdir():
 			sIn = str(path)
 			sStrip = pjoin('dasflex/root', sDir.replace('.','/'))
 			i = sIn.find(sStrip)

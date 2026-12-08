@@ -3,6 +3,14 @@
 Notable changes to dasFlex.  Newest first.  This is a summary for people
 who run a server, not a full history; `git log` has the rest.
 
+## [0.3.1] - 2026-12-07
+
+### Fixed
+
+- `dasflex_mkroot` stopped with a python error under Python 3.9, the
+  system Python of RHEL and Rocky 9.  0.3.0 and earlier need Python 3.10
+  or later to make a server root.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added
