@@ -178,12 +178,23 @@ def flushQueue(fLog, dConf, sCatRoot, sLocalId):
 	from dasflex.tasks import queue as Q
 	from dasflex import errors as E
 
-	class Quiet(object):       # "no redis here" is not worth a line per source
-		def write(self, s): pass
-
-	broker = Q.getBroker(Quiet(), dConf, 1.0)
+	# One connection for the whole run, made at the first source.  An
+	# import of hundreds of sources must not wait on an absent redis once
+	# per source.
+	if not g_dQueue['tried']:
+		g_dQueue['tried'] = True
+		g_dQueue['broker'] = Q.getBroker(fLog, dConf, 1.0)
+		if g_dQueue['broker'] is None:
+			fLog.write("WARNING: work queue not reached, waiting requests "
+				"are not removed.  Comment out WORK_QUEUE_BROKER in %s if this "
+				"server has no redis yet."%dConf.get('__file__', 'dasflex.conf'))
+	broker = g_dQueue['broker']
 	if broker is None:
 		return
+
+	class Quiet(object):
+		def write(self, s): pass
+
 	sId = sLocalId.strip('/').lower()
 	try:
 		n = Q.flush(Quiet(), broker,
@@ -192,8 +203,8 @@ def flushQueue(fLog, dConf, sCatRoot, sLocalId):
 			fLog.write("Work queue: %d waiting request(s) for %s removed"%(n, sId))
 	except E.DasError as e:
 		fLog.write("WARNING: work queue not flushed for %s: %s"%(sId, str(e)))
-	finally:
-		broker.disconnect()
+
+g_dQueue = {'tried': False, 'broker': None}
 
 
 def makeSrcSet(fLog, dConf, sCatRoot, sInRoot, sPath, bSocket, out, sLocalId = None):

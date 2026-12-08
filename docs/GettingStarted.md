@@ -183,7 +183,9 @@ telling anyone about it.
 Jobs that take too long for a web request, building cache blocks above
 all, are handed to a work queue kept in [redis](https://redis.io).  The
 connection is `WORK_QUEUE_CONN` in the configuration file, by default a
-redis on the same machine.
+redis on the same machine.  A new server root has `WORK_QUEUE_BROKER` and
+`WORK_QUEUE_CONN` commented out.  Uncomment both once redis answers, then
+reload the web server.
 
 The program that does the work is `dasflex_workd`.  Nothing is built
 unless it is running:

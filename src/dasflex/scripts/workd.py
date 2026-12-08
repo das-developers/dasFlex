@@ -72,6 +72,8 @@ RECOVER_SECS  = 60    # how often the parent looks for orphaned requests
 STOP_SECS     = 20    # how long workers get to stop before they are killed
 RESTART_SECS  = 10    # pause before replacing a worker that died
 REDIS_SECS    = 30    # pause between attempts to reach redis
+READ_SECS     = WAIT_SECS + 10   # a worker's redis read timeout, longer
+                      # than WAIT_SECS so an empty wait ends before it does
 
 
 # ########################################################################## #
@@ -246,10 +248,10 @@ def workerMain(dConf, bDrain):
 	sName = Q.workerName()
 	fLog = Log(sName)
 
-	broker = Q.getBroker(fLog, dConf)
+	broker = Q.getBroker(fLog, dConf, rReadSecs=READ_SECS)
 	while (broker is None) and (not bDrain):
 		time.sleep(REDIS_SECS)
-		broker = Q.getBroker(fLog, dConf)
+		broker = Q.getBroker(fLog, dConf, rReadSecs=READ_SECS)
 	if broker is None:
 		os._exit(13)
 
@@ -443,6 +445,14 @@ def main(lArgs=None):
 		dConf = conf.read(sConf)
 	except E.ServerError as e:
 		fLog.write("ERROR: %s"%str(e))
+		return 17
+
+	# The web server queues nothing without this setting, so a daemon
+	# started anyway would wait on a queue that stays empty.
+	if 'WORK_QUEUE_BROKER' not in dConf:
+		fLog.write("ERROR: WORK_QUEUE_BROKER is not set in %s, background "
+		           "work is switched off.  Uncomment it, and WORK_QUEUE_CONN, "
+		           "once redis is running."%sConf)
 		return 17
 
 	nWorkers = opts.workers

@@ -107,6 +107,8 @@ from datetime import datetime, timezone
 
 try:
 	import redis
+	from redis.retry import Retry
+	from redis.backoff import NoBackoff
 	g_bHaveRedis = True
 except ImportError:
 	g_bHaveRedis = False
@@ -228,7 +230,7 @@ class QueueBroker(object):
 		return wrapped
 
 
-def getBroker(fLog, dConf, rConnectSecs=3.0):
+def getBroker(fLog, dConf, rConnectSecs=3.0, rReadSecs=5.0):
 	"""Connect to the redis server named in dasflex.conf.
 
 	WORK_QUEUE_BROKER must be redis (the default); WORK_QUEUE_CONN is
@@ -237,6 +239,9 @@ def getBroker(fLog, dConf, rConnectSecs=3.0):
 	:param rConnectSecs: how long to wait for the connection.  The web
 	   server passes less, it calls this while a client waits for data and
 	   a redis that does not answer must not hold that up.
+	:param rReadSecs: how long to wait for any one reply.  A caller that
+	   uses takeRequest() with a wait must pass more than that wait, or the
+	   reply "nothing came" races the read timeout.
 	:returns: a QueueBroker, or None if there is no connection.  The reason
 	   is written to fLog.  No connection is an everyday event for the web
 	   server (it then answers the query without queuing anything), so this
@@ -266,9 +271,26 @@ def getBroker(fLog, dConf, rConnectSecs=3.0):
 		return None
 
 	try:
+		# All set here, not left to redis-py, whose defaults changed in 8.0:
+		#
+		#  * The read timeout went from none to 5 s, see rReadSecs.
+		#
+		#  * The protocol went from RESP2 to RESP3.  RESP3 needs redis 6 or
+		#    later; an older server works, but each connection then logs a
+		#    warning on standard error.  Nothing here uses RESP3.
+		#
+		#  * A failed command is retried 3 times with growing pauses, and a
+		#    refused connection about 10 times, 4.4 s in all.  The web
+		#    server pays that on each cache miss while the client waits.
+		#    One immediate retry is kept: it reconnects a pooled connection
+		#    that redis or a firewall closed while idle.
 		broker = QueueBroker(
 			host=lConn[0], port=lConn[1], db=lConn[2],
-			socket_connect_timeout=rConnectSecs, decode_responses=True)
+			socket_connect_timeout=rConnectSecs, socket_timeout=rReadSecs,
+			protocol=2, decode_responses=True,
+			retry=Retry(NoBackoff(), 1, supported_errors=(
+				redis.exceptions.ConnectionError, redis.exceptions.TimeoutError,
+				socket.timeout)))
 		broker.ping()
 	except Exception as e:
 		fLog.write("   QUEUE: no redis server at %s:%d, db=%d (%s)"%(
@@ -1086,7 +1108,8 @@ def liveTestBroker():
 		return None
 	try:
 		b = QueueBroker(host='localhost', port=6379, db=TEST_DB,
-		                socket_connect_timeout=1, decode_responses=True)
+		                socket_connect_timeout=1, socket_timeout=5,
+		                protocol=2, decode_responses=True)
 		b.ping()
 		return b
 	except Exception:
@@ -1101,6 +1124,17 @@ class TestLiveRedis(unittest.TestCase):
 		self.broker = liveTestBroker()
 		if self.broker is None:
 			self.skipTest("no redis on localhost (normal inside a sandbox)")
+
+	def test_wait_ends_before_read_timeout(self):
+		# The worker case: an empty blocking wait one second shorter than
+		# the read timeout must come back with nothing, not an error.
+		broker = getBroker(_TestLog(),
+			{'WORK_QUEUE_CONN': 'localhost:6379:%d'%TEST_DB}, 1.0, rReadSecs=2.0)
+		self.assertIsNotNone(broker)
+		dKw = broker.broker.connection_pool.connection_kwargs
+		self.assertEqual((dKw['socket_timeout'], dKw['protocol']), (2.0, 2))
+		sKey = 'unittest_empty.%d'%os.getpid()
+		self.assertIsNone(broker.brpoplpush(sKey, sKey + '.to', timeout=1))
 
 	def test_round_trip(self):
 		fLog = _TestLog()

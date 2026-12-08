@@ -181,6 +181,8 @@ endif
 	   dasflex.scripts.das2test dasflex.keys dasflex.cmdline \
 	   dasflex.util.catalog
 	./test_srv/bin/dasflex_mkroot $(PWD)/test_srv BUILD_HOST
+	@# The example config ships with the work queue off; cache_test needs it on
+	sed -i 's/^#\(WORK_QUEUE_\(BROKER\|CONN\) *=\)/\1/' test_srv/etc/dasflex.conf
 
 # Test importing DSDF files
 test_dsdf:

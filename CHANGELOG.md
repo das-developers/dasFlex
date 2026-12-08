@@ -3,6 +3,26 @@
 Notable changes to dasFlex.  Newest first.  This is a summary for people
 who run a server, not a full history; `git log` has the rest.
 
+## [Unreleased]
+
+### Fixed
+
+- `dasflex_workd` logged "Timeout reading from" its redis server about
+  once a minute when idle, with redis-py 8.  Workers also logged a HELLO
+  (RESP3) warning on start, as did the web server on each cache miss,
+  when redis is older than 6.0.  Now needs redis-py 5.0 or later.
+
+- `dasflex_import` and cache misses in the web server no longer wait about
+  4 s per redis connection when `WORK_QUEUE_BROKER` is set and redis is not
+  running.  The import tries once per run, not once per source.
+
+### Changed
+
+- New server roots have `WORK_QUEUE_BROKER` and `WORK_QUEUE_CONN`
+  commented out.  Uncomment both once redis is running.  Existing
+  `dasflex.conf` files are not changed.  `dasflex_workd` now refuses to
+  start without `WORK_QUEUE_BROKER`.
+
 ## [0.3.1] - 2026-12-07
 
 ### Fixed

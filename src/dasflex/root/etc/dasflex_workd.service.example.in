@@ -3,6 +3,8 @@
 #
 # To use it:
 #
+#   0. Uncomment WORK_QUEUE_BROKER and WORK_QUEUE_CONN in dasflex.conf.
+#
 #   1. Set User and Group below to the account that owns the cache
 #      directory (CACHE_ROOT in dasflex.conf).  Not root.  Not the web
 #      server account either: the web server only needs to READ the cache,
@@ -41,6 +43,9 @@ TimeoutStopSec=30
 
 Restart=on-failure
 RestartSec=10
+# Exit status 17 is a configuration error, such as WORK_QUEUE_BROKER
+# commented out.  Restarting will not fix it, see the journal.
+RestartPreventExitStatus=17
 
 [Install]
 WantedBy=multi-user.target

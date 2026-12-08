@@ -285,8 +285,10 @@ $ sudo dnf install redis && sudo systemctl enable --now redis    # RHEL 9
 $ sudo dnf install valkey && sudo systemctl enable --now valkey  # RHEL 10
 $ sudo apt install redis-server                                  # Debian
 ```
-Then install `$ROOT/etc/dasflex_workd.service.example` as a systemd unit,
-the steps are at the top of that file.  See section 5 of
+Once redis answers, uncomment `WORK_QUEUE_BROKER` and `WORK_QUEUE_CONN` in
+`$ROOT/etc/dasflex.conf` and reload Apache.  Then install
+`$ROOT/etc/dasflex_workd.service.example` as a systemd unit, the steps are
+at the top of that file.  See section 5 of
 [docs/GettingStarted.md](docs/GettingStarted.md) for the day to day
 commands.
 

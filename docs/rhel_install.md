@@ -26,7 +26,8 @@ mod_wsgi must match the python the virtual environment was made with.  On
 is already 3.12.
 
 RHEL 10 has no Redis.  Valkey replaced it; it speaks the same protocol on
-the same port, so `WORK_QUEUE_CONN` in `dasflex.conf` needs no change:
+the same port, so the `WORK_QUEUE_CONN` value in `dasflex.conf` needs no
+change, only uncommenting along with `WORK_QUEUE_BROKER`:
 
 ```bash
 sudo dnf install valkey

@@ -273,11 +273,15 @@ D3S_TO_UTF8 = "das3_text"
 # etc/dasflex_workd.service.example).  The queue is kept in a redis server,
 # the only kind supported.
 #
-# To switch background work off, comment the setting below out.  Queries
-# are then never answered from blocks that do not exist yet, but nothing
-# new is built either.
+# Background work starts switched off.  Once redis is running, uncomment
+# WORK_QUEUE_BROKER and WORK_QUEUE_CONN, then reload the web server and
+# start dasflex_workd.  While WORK_QUEUE_BROKER is commented out, cache
+# blocks that exist are still used, but nothing new is built.
+#
+# Leave it commented out until redis answers: with it set and no redis,
+# each cache miss and each imported source waits on the connection.
 
-WORK_QUEUE_BROKER = redis
+#WORK_QUEUE_BROKER = redis
 
 # This is the information needed to connect to the work queue broker listed
 # above.  Connection parameters are separated by colons, for redis the 
@@ -286,7 +290,7 @@ WORK_QUEUE_BROKER = redis
 #    host : port : database_num   
 #
 
-WORK_QUEUE_CONN = localhost:6379:0
+#WORK_QUEUE_CONN = localhost:6379:0
 
 # How many requests dasflex_workd works on at the same time, unless it is
 # started with -w.  Each one runs a reader program.
