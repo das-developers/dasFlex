@@ -267,7 +267,7 @@ def sidenav(dConf, fLog, bAddExtra=False):
 			
 		pout('''<b>%s</b><br>
 <a href="%s/">
-<img src="%s" alt="%s" height="64" ></a>
+<img src="%s" alt="%s" height="192" ></a>
 <br>
 '''%(sSite, sScriptUrl, staticUrl(dConf, 'logo.png'), sServer))
 
@@ -322,20 +322,21 @@ def sidenav(dConf, fLog, bAddExtra=False):
 # ########################################################################## #
 
 def lockup(dConf, sBaseUrl=None):
-	"""The das3 dasFlex name plate as a link to this server's front page.
+	"""The das3 dasFlex name plate as a link to the dasFlex project page.
 
 	Two copies of the plate are written, blue and gold, one on top of the
 	other; the style sheet shows the gold one under the mouse.
 
-	:param sBaseUrl: the main server's URL, for pages that are not served
-	   from it (the log viewer).  By default the URL of the running script.
+	:param sBaseUrl: the main server's URL, used to find the plate images
+	   from pages that are not served from it (the log viewer).  By default
+	   the URL of the running script.
 	:returns: the html as a string
 	"""
 	if sBaseUrl is None: sBaseUrl = webio.getScriptUrl()
-	return '''<a class="lockup" href="%s/">
+	return '''<a class="lockup" href="https://github.com/das-developers/dasFlex">
 <img src="%s" alt="das3 dasFlex">
 <img class="hover" src="%s" alt="">
-</a>'''%(sBaseUrl, staticUrl(dConf, 'dasflex_lockup.png', sBaseUrl),
+</a>'''%(staticUrl(dConf, 'dasflex_lockup.png', sBaseUrl),
 		staticUrl(dConf, 'dasflex_lockup_gold.png', sBaseUrl))
 
 # ########################################################################## #

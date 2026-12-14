@@ -156,9 +156,9 @@ a.lockup img.hover {
 a.lockup:hover img.hover,
 a.lockup:focus-visible img.hover { opacity: 1; }
 
-/* In the sidebar: all the room there is, but not more than its natural
- * size would look sharp at. */
-div.nav a.lockup { max-width: 15rem; margin-top: 0.5rem; }
+/* In the sidebar: kept smaller than the site logo at the top, so the
+ * site's own mark leads. */
+div.nav a.lockup { max-width: 11em; margin-top: 0.5rem; }
 
 /* In the title bar: about as tall as the site logo on the other side */
 div.hdr_right a.lockup { width: 11.5rem; }

@@ -114,7 +114,8 @@ def _handle(req):
 		'server-sig':dEnv.get('SERVER_SIGNATURE', ''),
 		'files':lFiles,
 		# Static files belong to the main server, not to this script's URL
-		'lockup':U.page.lockup(dConf, sMainSrvUrl)
+		'lockup':U.page.lockup(dConf, sMainSrvUrl),
+		'logo':U.page.staticUrl(dConf, 'logo.png', sMainSrvUrl)
 	}
 	
 	# Get replacement parameters for HTML text output
@@ -138,7 +139,7 @@ def _handle(req):
 	else:
 		dReplace['contact-email'] = "update&#45;dasflex&#46;conf&#64;nowhere&#45;ed&#117;"
 
-	if 'CONTACT_url' in dConf:
+	if 'CONTACT_URL' in dConf:
 		dReplace['contact-url'] = dConf['CONTACT_URL']
 	else:
 		dReplace['contact-url'] = "https://update-dasflex.conf.nowhere.edu/~someone/"
@@ -155,8 +156,10 @@ def _handle(req):
 <body>
 <div class="header">
 	<div class="hdr_left">
-		<img src="%(main-script)s/static/logo.png" alt="%(server-id)s" width="70" height="70" >
-	</div> 
+		<a href="%(main-script)s/">
+		<img src="%(logo)s" alt="%(server-id)s" width="70" height="70" >
+		</a>
+	</div>
 	<div class="hdr_center">
 	%(server-id)s, a Das 3 Server
 	<h1>%(site-id)s</h1>
